@@ -18,6 +18,12 @@ Updates: Claude Code does not update plugins from other people's marketplaces by
 }
 ```
 
+The desktop app can start its sessions with updates off (`DISABLE_AUTOUPDATER=1`), which stops plugin updates too. If you use the mod there, add this to the `env` block of the same file:
+
+```json
+"env": { "FORCE_AUTOUPDATE_PLUGINS": "1" }
+```
+
 From then on Claude Code looks for a new version within ten minutes of your first message in a session, and uses it from the next start or `/reload-plugins`. To update by hand: `claude plugin marketplace update mel-mods`, then `claude plugin update mel-progress@mel-mods`. Auto-update means you run what this repository publishes, so turn it on only if you trust it.
 
 A new install hides nothing and changes no colours. In `/progress-settings` you can make the terminal quieter (Terminal tab, Clean or Balanced), put a picture behind the desktop app (Desktop tab, Backdrop), and turn off what costs tokens (see "What it sends and keeps"). To see task bars in the terminal, set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in your shell.
