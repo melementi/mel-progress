@@ -1,4 +1,6 @@
-import type { AgentRun, Plan, PlanStep } from '../types'
+import type { AgentRun, Past, Plan, PlanStep, Scout } from '../types'
+import { agentUsual, jobPace } from './history'
+import { familyOf } from './models'
 import { AGENTS_ID, SESSION_ID, TASKS_ID } from './tasklist'
 
 // How far a bar and each agent is, by time and not by counting steps: time worked over time worked plus time left. Pure,
@@ -66,21 +68,16 @@ export function setPaused(p: Plan, isWorking: boolean, now: number): Plan {
 // ---------- one agent ----------
 // how long 1327 past agents ran, in seconds: every 40th part of them
 const RUNS = [11, 14, 17, 21, 25, 30, 36, 43, 51, 61, 72, 82, 91, 101, 120, 136, 152, 169, 196, 216, 242, 275, 303, 337, 362, 399, 442, 500, 547, 621, 695, 807, 893, 982, 1130, 1237, 1465, 1735, 2202]
-// what an agent that has run this long usually still needs: half of those that got this far needed more
-function usualLeft(t: number): number {
-  const longer = RUNS.filter(d => d > t + 3)
-  return longer.length < 3 ? Math.max(60, t / 2) : (longer[longer.length >> 1] ?? 0) - t
-}
-
 // Three rough guides each miss in their own way: what such work usually takes, Haiku's judgement, and the time already
 // spent (a job looked at in its middle has about as much ahead as behind). A weighted geometric mean of them beats each
 // one alone; the weights, the factors and the half minute are what fitted the past lists and agents
 const HEAD_START_S = 30
-const LIST_FACTOR = 0.75
-const AGENT_FACTOR = 1.2
-function blend(factor: number, usual: number, told: number | null, spent: number): number {
+type Weights = { factor: number; usual: number; told: number; spent: number }
+const LIST: Weights = { factor: 0.85, usual: 0.4, told: 0.3, spent: 0.3 }
+const AGENT: Weights = { factor: 1.15, usual: 0.4, told: 0.3, spent: 0.3 }
+function blend(w: Weights, usual: number, told: number | null, spent: number): number {
   const u = Math.max(3, usual)
-  return factor * (u * Math.max(3, told ?? u)) ** 0.4 * (spent + HEAD_START_S) ** 0.2
+  return w.factor * u ** w.usual * Math.max(3, told ?? u) ** w.told * (spent + HEAD_START_S) ** w.spent
 }
 // a judgement grows old: the time since is taken off it, down to a quarter, since what has not ended yet was judged short
 const aged = (s: number, since: number) => Math.max(s - Math.max(0, since), s / 4)
@@ -91,7 +88,7 @@ const isAtWork = (a: AgentRun) => (a.kind === 'teammate' && a.status ? a.status 
 export function agentShare(a: AgentRun, now: number): Share | null {
   if (!isAtWork(a)) return a.state === 'done' && a.status !== 'idle' && a.status !== 'waiting' ? { frac: 1, left: 0 } : null
   const t = Math.max(0, now - a.startedAt) / 1000
-  const left = blend(AGENT_FACTOR, usualLeft(t), a.told ? aged(a.told.s, (now - a.told.at) / 1000) : null, t)
+  const left = blend(AGENT, agentUsual(RUNS, a.title, familyOf(a.model) ?? '', t), a.told ? aged(a.told.s, (now - a.told.at) / 1000) : null, t)
   return { frac: Math.min(0.99, t / (t + left)), left: left * 1000 }
 }
 
@@ -137,7 +134,9 @@ export function progressOf(p: Plan, now: number): Progress {
   const ends = done.map(st => Math.min(worked, (st.workedAt ?? 0) / 1000)).sort((a, b) => a - b)
   const spent = ends.at(-1) ?? 0
   const t = current ? worked - spent : 0
-  const est = (st: PlanStep) => stepSeconds(st.title)
+  // the usual time of such a step, at the pace of jobs like this one on this computer
+  const pace0 = jobPace(jobText(p))
+  const est = (st: PlanStep) => stepSeconds(st.title) * pace0
   const sum = (list: PlanStep[]) => list.reduce((s, st) => s + est(st), 0)
   // this list's own pace against the estimates; a step that runs over counts at once
   const paceOf = (took: number, meant: number) => Math.max(PACE[0], Math.min(PACE[1], (took + TRUST_S) / (meant + TRUST_S)))
@@ -146,21 +145,27 @@ export function progressOf(p: Plan, now: number): Progress {
   // what each open step still needs by its words and that pace, and by Haiku's last look; a step over its time goes on
   // for about half as long again: long ones run longer
   const usual = open.map(st => (st === current ? Math.max(est(st) * pace - t, t / 2) : est(st) * pace))
-  const scout = p.scout
-  const told = open.map(st => {
-    const s = ownOf(scout?.left, titleKey(st.title))
-    if (s === undefined || !scout) return null
-    // looked at while it was the step at work, it has been worked on since; one that only waited then starts whole
-    return st === current ? aged(s, worked - Math.max(scout.at / 1000, spent)) : s
-  })
-  const isTold = told.some(s => s !== null)
-  const byHaiku = told.map((s, i) => s ?? usual[i] ?? 0)
+  const toldBy = (said: Scout['left'] | undefined) =>
+    open.map(st => {
+      const x = ownOf(said, titleKey(st.title))
+      // a bar kept by an older version holds a bare number
+      if (typeof x !== 'object') return null
+      // looked at while it was the step at work, it has been worked on since; one that only waited then starts whole
+      return st === current ? aged(x.s, worked - Math.max(x.at / 1000, spent)) : x.s
+    })
+  const own = toldBy(p.scout?.left)
+  const jobs0 = toldBy(p.scout?.whole)
+  const isTold = [...own, ...jobs0].some(s => s !== null)
   const total = (list: number[]) => list.reduce((a, b) => a + b, 0)
   const usualAll = Math.max(0.001, total(usual))
-  const toldAll = Math.max(0.001, total(byHaiku))
-  const all = open.length === 0 ? 0 : blend(LIST_FACTOR, usualAll, isTold ? toldAll : null, worked)
+  // how much there is in all by the job's Haiku, how it divides by each step's own
+  const byJob = open.map((_, i) => jobs0[i] ?? own[i] ?? usual[i] ?? 0)
+  const byOwn = open.map((_, i) => own[i] ?? byJob[i] ?? 0)
+  const toldAll = Math.max(0.001, total(byJob))
+  const ownAll = Math.max(0.001, total(byOwn))
+  const all = open.length === 0 ? 0 : blend(LIST, usualAll, isTold ? toldAll : null, worked)
   // each step's part of it: halfway between the two views of how the steps compare
-  const lefts = usual.map((s, i) => all * (isTold ? (s / usualAll + (byHaiku[i] ?? 0) / toldAll) / 2 : s / usualAll))
+  const lefts = usual.map((s, i) => all * (isTold ? (s / usualAll + (byOwn[i] ?? 0) / ownAll) / 2 : s / usualAll))
   // a step whose agents are still at work ends no sooner than the last of them
   const agents = Math.max(0, ...(p.agents ?? []).filter(isAtWork).map(a => (agentShare(a, now)?.left ?? 0) / 1000))
   const at0 = current ? open.indexOf(current) : -1
@@ -194,18 +199,37 @@ export function heldAt(x: Progress, floor: number): Progress {
   return { ...x, frac: floor, marks: x.marks.map(to) }
 }
 
-// "~6m left": as coarse as the estimate is
+// in whole minutes, at least one, with the hours before them from sixty on: "~6m left", "~1h 25m left"
 export function leftText(ms: number | null): string {
   if (ms === null) return ''
-  const m = ms / 60_000
-  if (m < 1) return '<1m left'
-  if (m < 10) return `~${Math.round(m)}m left`
-  if (m < 57.5) return `~${Math.round(m / 5) * 5}m left`
-  const tens = Math.round(m / 10)
-  return `~${Math.floor(tens / 6)}h${tens % 6 ? ` ${(tens % 6) * 10}m` : ''} left`
+  const m = Math.max(1, Math.round(ms / 60_000))
+  return `~${m < 60 ? `${m}m` : `${Math.floor(m / 60)}h${m % 60 ? ` ${m % 60}m` : ''}`} left`
+}
+// the whole minutes shown go to another number only when the estimate is well past the half way to it, so the pill does not
+// flicker between two
+export function steadyLeft(ms: number | null, shown: number | null): number | null {
+  if (ms === null) return null
+  return shown !== null && shown > 0 && Math.abs(ms - shown) < 45_000 ? shown : Math.max(1, Math.round(ms / 60_000)) * 60_000
 }
 
 // the same in the few letters a small pill has: "~6m"
 export const shortLeft = (ms: number) => leftText(ms).replace(' left', '')
+
+// the words a job is known by
+export const jobText = (p: Plan) => [p.title, ...titlesOf(p)].join(' ')
+
+// what a bar has to teach the next ones (hooks/history.ts): the job once all its steps are done, and its agents that ended
+// by themselves. A list checked off at once and an agent that failed or rests between its turns say nothing of time
+const LEAST_S = 10
+export function learnt(p: Plan): { jobs: Past[]; agents: Past[] } {
+  const steps = stepsOf(p)
+  const s = Math.round(workedMs(p, p.endedAt ?? 0) / 1000)
+  const isJob = isTimed(p) && p.state === 'done' && p.endedAt !== null && steps.length > 1 && s >= LEAST_S
+  const agents = (p.agents ?? []).filter(a => a.state === 'done' && a.endedAt !== null && a.kind !== 'teammate' && a.endedAt - a.startedAt >= LEAST_S * 1000)
+  return {
+    jobs: isJob ? [{ t: jobText(p), s, u: steps.reduce((n, st) => n + stepSeconds(st.title), 0), i: p.startedAt }] : [],
+    agents: agents.map(a => ({ t: a.title, s: Math.round(((a.endedAt ?? 0) - a.startedAt) / 1000), k: familyOf(a.model) ?? '', i: a.startedAt })),
+  }
+}
 
 export const titlesOf = (p: Plan) => stepsOf(p).map(st => st.title)

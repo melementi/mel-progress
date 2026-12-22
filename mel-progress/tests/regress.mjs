@@ -545,7 +545,7 @@ const C = {
       out.push({ cols, w: r.props.columns, row })
     }
     const fits = out.every(o => o.w + 'Task'.length + 13 <= o.cols)
-    return [out.map(o => `${o.cols}: ${o.row.trim()}`).join(' | '), fits && out.every(o => o.row.includes('One │ A 1/2'))]
+    return [out.map(o => `${o.cols}: ${o.row.trim()}`).join(' | '), fits && out.every(o => o.row.includes(' 1 of 3 '))]
   },
   async terminal_animates_by_blits(E) {
     await E.turnStart()
@@ -613,7 +613,7 @@ const C = {
     await create(E)
     const row = (await E.terminal(120)).find(n => n.type === 'Raster' && n.props.key === 'track-t')
     // a fresh bar at step 1 has no fill, so its pill sits at the left edge instead of sliding back from the old head
-    const first = glyphs(row.props.cells).indexOf('One')
+    const first = glyphs(row.props.cells).indexOf('1 of 3')
     return [`pill text at column ${first}`, first >= 0 && first <= 2]
   },
   async strip_tool_sits_right_and_name_keeps_its_model(E) {
@@ -2132,14 +2132,14 @@ const C = {
     }
     return [bad.length ? `refused cells ${[...new Set(bad)].join(',')}` : `every cell one column in ${tracks} track frames`, bad.length === 0 && tracks === 3]
   },
-  async letters_of_a_cluster_stay_in_the_pill(E) {
+  async letters_of_a_cluster_stay_in_the_line(E) {
     // a cluster of letters keeps every letter that fills a cell (Thai SARA AM, a Hindi conjunct's consonants)
     const shown = []
     for (const [name, want] of [['ทำงาน', 'ทำงาน'], ['प्रगति', 'परगत']]) {
       const F = await boot(file)
-      await F.call({ id: 't', title: 'Task', stages: [S(name, st('A', 'active'), 'B')] })
-      const r = (await F.terminal(200)).find(n => n.type === 'Raster')
-      const pill = glyphs(r.props.cells).replace(/[⠀-⣿│]/g, ' ').trim()
+      await F.call({ id: 't', title: 'Task', stages: [S('One', st(name, 'active'), 'B')] })
+      const r = (await F.terminal(200)).find(n => n.key === 'section-t' || n.props?.key === 'section-t')
+      const pill = glyphs(r.props.cells).replace(/[⠀-⣿│▸]/g, ' ').trim()
       shown.push([name, pill, pill.startsWith(want)])
     }
     return [shown.map(([n, p]) => `${n} → ${p.split(' ')[0]}`).join(', '), shown.every(x => x[2])]
@@ -2420,7 +2420,7 @@ const C = {
     return [`desktop cells ${cells}, track ${plainTrack} → ${track}; terminal track ${plainColumns} → ${columns}`, ok]
   },
   async folded_agents_stay_out_of_the_pill(E) {
-    // folded means folded: the pill keeps its stage and step and does not count the agents, here or in the terminal
+    // folded means folded: the pill keeps its own words and does not count the agents, here or in the terminal
     await E.turnStart()
     await create(E)
     await E.spawn('ag1', 'Scan routes')
@@ -2429,7 +2429,7 @@ const C = {
     const track = (await E.svgs()).find(s => /^Task:/.test(s.alt)).source
     const row = glyphs((await E.terminal(120)).find(n => n.type === 'Raster' && n.props.key === 'track-t').props.cells).trim()
     const counted = /running|\d done/.test(track) || /·/.test(row)
-    return [`desktop counts ${/running|\d done/.test(track)}; terminal ${row}`, !counted && row.includes('One')]
+    return [`desktop counts ${/running|\d done/.test(track)}; terminal ${row}`, !counted && row.includes('1 of 3')]
   },
   async strip_dots_stay_inside_and_sit_close(E) {
     // the running strip's dots stay inside its rounded ends, and with one-digit numbers the strip starts close to them
@@ -2945,30 +2945,26 @@ const C = {
       const frame = E.blits.slice(before).filter(b => b.key === 'track-t').at(-1)
       const shown = glyphs(drawn.props.cells)
       const painted = frame ? glyphs(frame.cells) : ''
-      const ok = shown.includes('Two') && painted.includes('Two')
-      return [`drawn "${shown.match(/[A-Za-z]+ [\d/]+/)?.[0]}", frame paints "${painted.match(/[A-Za-z]+ [\d/]+/)?.[0] ?? 'nothing'}"`, ok]
+      const ok = shown.includes('3 of 3') && painted.includes('3 of 3')
+      return [`drawn "${shown.match(/\d of \d/)?.[0]}", frame paints "${painted.match(/\d of \d/)?.[0] ?? 'nothing'}"`, ok]
     } finally {
       delete globalThis.BELOW
     }
   },
-  async pill_names_the_stage_it_stands_in(E) {
+  async line_names_the_stage_of_its_step(E) {
     // Claude finishes steps out of order: a step ahead marked done with the old one left active, or a jump to a later
-    // step over open ones. The pill sits by the finished share, so its name is the stage at that place, in the app
-    // and in the terminal, never the stage of a step the bar has not reached (or one it has passed)
+    // step over open ones. The line under the bar names the step at work with the stage that step belongs to
     const stages = [S('Audit', 'Crawl', 'Check live', 'List issues'), S('Fix', 'Meta', 'Images'), S('Ship', 'Deploy', 'Verify')]
-    const pill = async () => {
-      const app = (await E.view('t')).track.match(/class="kt">([^<]*)/)?.[1]
-      const term = glyphs(await latestTrack(E)).match(/Audit|Fix|Ship/)?.[0]
-      return `${app}/${term}`
+    const line = async title => {
+      const app = (await E.svgs()).filter(s => s.alt.startsWith('now: ')).map(s => s.source.match(/class="sn sg">([^<]*)/)?.[1])
+      return app[title === 'Site' ? 0 : 1]
     }
     await E.call({ id: 't', title: 'Site', stages })
     await E.call({ id: 't', done: ['Check live', 'List issues', 'Meta'] })
-    const ahead = await pill()
     await E.call({ id: 'q', title: 'Jump', stages })
     await E.call({ id: 'q', active: 'Deploy' })
-    const jumpApp = (await E.view('q')).track.match(/class="kt">([^<]*)/)?.[1]
-    const ok = ahead === 'Fix/Fix' && jumpApp === 'Audit'
-    return [`done ahead: ${ahead}; jump to Deploy at 1/7: ${jumpApp}`, ok]
+    const [ahead, jump] = [await line('Site'), await line('Jump')]
+    return [`done ahead: ${ahead}; jump to Deploy: ${jump}`, ahead === 'Audit: Crawl' && jump === 'Ship: Deploy']
   },
   async mark_ahead_names_what_starts_there(E) {
     // a mark the bar has passed names what ended there; one still ahead names what starts there
@@ -2978,27 +2974,23 @@ const C = {
     const ok = tips[0]?.startsWith('Crawl') && tips[1] === 'Fix' && tips[2] === 'Images'
     return [tips.join(' | '), ok]
   },
-  async pill_names_stage_and_step(E) {
-    // the pill reads "stage | step" at its place, the separator being the mark it stands on: a stage's capsule at a
-    // stage's first step, a step's dot past it; a long step is shortened first, the stage name kept whole
-    const label = async id => {
-      const track = (await E.view(id)).track
-      const texts = [...track.matchAll(/class="kt(?: kp)?">(.*?)<\/text>/g)].map(m => m[1])
-      const sep = /<rect x="[\d.-]+" y="6" width="2" height="10" rx="1" fill="#FFFFFF"/.test(track) ? ' | ' : /<circle cx="[\d.-]+" cy="11" r="1.7"/.test(track) ? ' • ' : ' '
-      return texts.join(sep)
+  async pill_holds_no_names(E) {
+    // the pill is small whatever the stage and the step are called: the time left, or the place in the count where no time
+    // is to be told; the names stand in the line under the bar
+    const seen = []
+    globalThis.COLS = 200
+    try {
+      for (const [stage, step] of [['Audit', 'Crawl'], ['W'.repeat(40), 'Deploy'], ['Build', 'M'.repeat(60)]]) {
+        await E.call({ id: 'p', title: 'Pill', stages: [S(stage, st(step, 'active'), 'Next')] })
+        const track = (await E.svgs()).find(s => !s.isInteractive && s.alt.startsWith('Pill:')).source
+        const w = Math.max(...[...track.matchAll(/<rect x="-[\d.]+" y="0" width="([\d.]+)" height="22" rx="11"/g)].map(m => Number(m[1])))
+        seen.push([track.match(/class="kt">([^<]*)/)?.[1], w])
+      }
+    } finally {
+      delete globalThis.COLS
     }
-    await E.call({ id: 't', title: 'Site', stages: [S('Audit', 'Crawl', 'Check live'), S('Fix', 'Meta')] })
-    await E.call({ id: 't', next: true })
-    const plain = await label('t')
-    const long = 'Rewrite every meta description on the marketing pages so each one fits the snippet length'
-    await E.call({ id: 'u', title: 'Long', stages: [S('Audit', long)] })
-    const cut = await label('u')
-    const term = glyphs(await latestTrack(E)).match(/Audit . .*?\d+\/\d+/)?.[0]
-    await E.call({ id: 't', next: true })
-    const head = await label('t')
-    const termHead = glyphs(await latestTrack(E)).match(/Fix . .*?\d+\/\d+/)?.[0]
-    const ok = plain === 'Audit • Check live' && cut.startsWith('Audit | Rewrite') && cut.endsWith('…') && term === 'Audit • Check live 2/2' && head === 'Fix | Meta' && termHead === 'Fix │ Meta 1/1'
-    return [`${plain} | ${cut} | ${head} | terminal: ${term}, ${termHead}`, ok]
+    const term = glyphs((await E.terminal(120)).find(n => n.type === 'Raster' && n.props.key === 'track-p').props.cells)
+    return [`${seen.map(([t, w]) => `"${t}" ${w} px`).join(', ')}; terminal ${term.trim()}`, seen.every(([t, w]) => t === '1 of 2' && w <= 72) && term.includes('1 of 2') && !/Build|MMM/.test(term)]
   },
   async tip_fits_its_words(E) {
     // a tip's box is sized from a measured guess of its words (spaces, the dot and narrow letters count narrow), and its
@@ -3079,28 +3071,19 @@ const C = {
     return [`longest picture ${longest} characters, ${tips} tips on the long bar, small bar drawn ${hasSmall}`, longest <= 131072 && tips > 50 && hasSmall]
   },
   // audit look: B44, B45, B48, B47
-  async russian_and_wide_names_fit_their_pill() {
-    // a stage and step named in Russian, Korean or with emoji stay inside the pill and inside the tip over their mark,
+  async russian_and_wide_names_fit_their_tip() {
+    // a stage and step named in Russian, Korean or with emoji stay inside the tip over their mark,
     // as Segoe UI really draws them (whole labels measured in Chromium: the stage at 12px 500, the step at 11px 400)
-    const STAGE_W = { 'Сборка': 41.5, 'Фиксы': 37.4, 'Шаблоны': 55.2, '데이터베이스': 72.0, '🚀 Deploy': 58.4 }
     const STEP_W = { 'Пишем шаблоны': 86.7, 'Щупаем мышью': 83.3, 'Сжимаем шрифты': 92.7, '스키마 작성': 58.0, '✅ Check 🔥': 65.6 }
     const seen = []
     let ok = true
     for (const [stage, step] of [['Сборка', 'Пишем шаблоны'], ['Фиксы', 'Щупаем мышью'], ['Шаблоны', 'Сжимаем шрифты'], ['데이터베이스', '스키마 작성'], ['🚀 Deploy', '✅ Check 🔥']]) {
-      const E = await boot(file)
-      await E.call({ id: 't', title: 'Task', stages: [S(stage, st('a', 'done'), st(step, 'active'), 'b'), S('Two', 'c')] })
-      const track = (await E.view('t')).track
-      const kw = Number(track.match(/<rect x="[-\d.]+" y="0" width="([\d.]+)" height="22" rx="11"/)?.[1])
-      const line = Number(track.match(/<text x="([-\d.]+)"[^>]*text-anchor="end" class="kt">/)?.[1])
-      const stepX = Number(track.match(/<text x="([-\d.]+)"[^>]*class="kt kp">/)?.[1])
-      const left = line - STAGE_W[stage] + kw / 2
-      const right = kw / 2 - (stepX + STEP_W[step])
       const F = await boot(file)
       await F.call({ id: 't', title: 'Task', stages: [S('One', st('x', 'active'), step, 'z'), S('Two', 'c')] })
       const tw = Number((await F.view('t')).overlay.match(/<g class="tp p1"><rect x="[\d.]+" y="2" width="([\d.]+)"/)?.[1])
       const tip = (tw - STEP_W[step]) / 2
-      if (!(left >= 4 && right >= 4 && tip >= 4)) ok = false
-      seen.push(`${stage} | ${step}: pill ${left.toFixed(1)}/${right.toFixed(1)}, tip ${tip.toFixed(1)}`)
+      if (!(tip >= 4)) ok = false
+      seen.push(`${stage} | ${step}: tip ${tip.toFixed(1)}`)
     }
     return [seen.join('; '), ok]
   },
@@ -3145,18 +3128,18 @@ const C = {
     const ok = marks >= 10 && worst.light >= 3 && worst.dark >= 3 && term >= 3
     return [`${marks} marks: worst light ${worst.light.toFixed(2)}, dark ${worst.dark.toFixed(2)}; terminal light │ ${term.toFixed(2)}`, ok]
   },
-  async step_name_reads_on_the_amber_pill(E) {
-    // a bar waiting for an answer turns its pill amber and says so, and the words on it read at AA (4.5:1)
+  async words_read_on_the_amber_pill(E) {
+    // a bar waiting for an answer turns its pill amber and says so in its line, and the words on the pill read at AA (4.5:1)
     await E.call({ id: 'p', title: 'Site', stages: [S('Audit', 'Crawl', 'Check live'), S('Fix', 'Meta')] })
     await E.call({ id: 'p', next: true })
     await E.call({ id: 'p', state: 'needs_input', note: 'Which pages?' })
     const track = (await E.view('p')).track
     const pill = track.match(/<rect x="[-\d.]+" y="0" width="[\d.]+" height="22" rx="11" fill="(#[0-9A-F]{6})"/i)?.[1]
-    const kp = track.match(/\.kp\{([^}]*)\}/)?.[1] ?? ''
-    const op = Number(kp.match(/fill-opacity:([.\d]+)/)?.[1] ?? 1)
+    const op = 1
+    const line = (await E.svgs()).find(s => s.alt.startsWith('now: '))?.source ?? ''
     const step = track.match(/class="kt">([^<]*)</)?.[1]
     const c = contrast(over(toRgb(pill), [255, 255, 255], op), toRgb(pill))
-    return [`"${step}" white at ${op} on ${pill}: ${c.toFixed(2)}:1`, pill === '#AD6400' && step === 'Waiting for you' && c >= 4.5]
+    return [`"${step}" white at ${op} on ${pill}: ${c.toFixed(2)}:1`, pill === '#AD6400' && step === '2 of 3' && line.includes('waiting for you') && c >= 4.5]
   },
   async alt_says_failed_or_waiting(E) {
     // a screen reader hears that a bar waits for an answer or failed (and where), note or not, and the hover layer
@@ -4314,24 +4297,6 @@ const C = {
     return [seen.join('; '), ok]
   },
   // final review, drawing: #21
-  async long_pill_labels_keep_the_pill_to_320_px(E) {
-    // on a wide track the pill is at most 320 px whatever its stage and step say: a label cut to its room keeps room
-    // for its ellipsis, which used to push the pill up to a dozen px past it
-    const seen = []
-    globalThis.COLS = 200
-    try {
-      for (const [stage, step] of [['W'.repeat(40), 'Deploy'], ['Build', 'W'.repeat(60)], ['Build', 'M'.repeat(60)]]) {
-        await E.call({ id: 'p', title: 'Pill', stages: [S(stage, st(step, 'active'), 'Next')] })
-        const track = (await E.svgs()).find(s => !s.isInteractive && s.alt.startsWith('Pill:'))
-        const widths = [...track.source.matchAll(/<rect x="-[\d.]+" y="0" width="([\d.]+)" height="22" rx="11"/g)].map(m => Number(m[1]))
-        seen.push([`${stage.slice(0, 6)}…/${step.slice(0, 6)}…`, widths.length ? Math.max(...widths) : NaN, track.width])
-      }
-    } finally {
-      delete globalThis.COLS
-    }
-    const ok = seen.every(([, w, W]) => w > 250 && w <= 320 && W >= 640)
-    return [seen.map(([l, w, W]) => `${l} pill ${w} px on ${W}`).join('; '), ok]
-  },
   // final review, drawing: #22
   async terminal_glide_is_drawn_again_once_over(E) {
     // a terminal bar that moves while frames can run glides there; a timer then bumps the tick once the glide is over,

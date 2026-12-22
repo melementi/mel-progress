@@ -35,9 +35,11 @@ export type AgentRun = {
   told?: { s: number; at: number }
 }
 // what Haiku last said of a bar (hooks/scout.ts): a title for the job, what is being worked on and at which step (its key),
-// a short name for each step and the seconds each open one still needed, by step key. `at` is the bar's own clock (ms of work)
-// `job`: the bar's own title when it was asked, as a bar carried on under another one is another job
-export type Scout = { at: number; job: string; title?: string; now?: { step: string; text: string }; names: Record<string, string>; left: Record<string, number> }
+// and, by step key, the seconds each open one still needed and when that was said, on the bar's own clock (ms of work).
+// `left` is what the step's own Haiku said, `whole` what the job's said of all of them.
+// `job` and `steps`: the bar's own title and steps when it was named, as a bar carried on with others is another job
+export type Told = Record<string, { s: number; at: number }>
+export type Scout = { job: string; steps: string[]; title?: string; now?: { step: string; text: string }; left: Told; whole: Told }
 // one tool call of an agent, for its timeline
 export type ToolEntry = { tool: string; startedAt: number; endedAt: number | null; isError: boolean }
 // everything the side pane shows of one agent; kept beside the strip, keyed by agent id
@@ -125,6 +127,9 @@ export type ViewProfile = {
 export type BackdropName = string
 export type ViewPrefs = { terminal: ViewProfile; app: ViewProfile; backdrop: BackdropName }
 
+// a job or an agent that finished on this computer (hooks/history.ts): its words, the seconds it took, an agent's model
+// family (k), the seconds the words of a job's steps said (u), when it began (i)
+export type Past = { t: string; s: number; k?: string; u?: number; i?: number }
 // passwordless sudo as last looked at (hooks/sudo.ts); `left` is the time to its end as the footer words it
 export type SudoState = { kind: 'off' } | { kind: 'standing' } | { kind: 'on'; left: string }
 

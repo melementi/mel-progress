@@ -3,17 +3,19 @@ import fs from 'node:fs'
 import { boot } from './engine.mjs'
 const SAID = {
   job: { title: 'Progress bars rework', now: 'Drawing the lanes and testing both screens' },
-  steps: { 'Read the mod': 'Read code', 'Write the parser': 'Parser', 'Build the new bars': 'Build bars', 'Test both screens': 'Test', 'Review the code': 'Review', 'Deploy it': 'Deploy', 'Update the docs': 'Docs' },
+  steps: ['Read the mod', 'Write the parser', 'Build the new bars', 'Test both screens', 'Review the code', 'Deploy it', 'Update the docs'],
   agents: { 'fix: parser': ['Parser fixes', 95], 'fix: settings page': ['Settings page fixes', 160], 'fix: page wiring': ['Page wiring', 40], 'review: parser again': ['Second look at the parser', 210] },
 }
 globalThis.SCOUT = req => {
-  const b = JSON.parse(req.prompt.slice(req.prompt.indexOf('{')))
-  return JSON.stringify({ ...SAID.job, steps: (b.steps ?? []).filter(s => !s.done).map(s => [s.n, SAID.steps[s.step] ?? s.step, 90 + 40 * s.n]), agents: (b.agents ?? []).map(a => [a.n, ...(SAID.agents[a.task] ?? [a.task, 60])]) })
+  const b = JSON.parse(req.prompt)
+  if (b.this === undefined) return JSON.stringify(SAID.job)
+  const [title, seconds] = SAID.agents[b.this.task] ?? ['', 90 + 40 * SAID.steps.indexOf(b.this)]
+  return JSON.stringify({ title, seconds })
 }
 const settle = () => new Promise(r => setTimeout(r, 5))
 const wait = async (E, s) => { for (let i = 0; i < s; i++) { E.tick(1000); await E.everyTick(); if (i % 5 === 0) await settle() } }
 const items = (n, names) => names.map((content, i) => ({ content, status: i < n ? 'completed' : i === n ? 'in_progress' : 'pending' }))
-const NAMES = Object.keys(SAID.steps)
+const NAMES = SAID.steps
 
 async function busy() {
   const E = await boot('./register.mjs')

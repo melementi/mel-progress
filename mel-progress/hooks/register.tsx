@@ -21,12 +21,13 @@ import type { Suggestion } from './next-steps'
 import { BACKDROP_NAMES, backdropNamed, backdropTitle } from './backdrops'
 import { PRESETS, presetOf } from './view'
 import type { Preset } from './view'
-import { agentShare, heldAt, isTimed, leftText, ownOf, progressOf, setPaused, shortLeft, stampWork, titleKey, titlesOf } from './progress'
+import { TEXT_MAX, asKnown, getKnown, setKnown, withPast } from './history'
+import { agentShare, heldAt, isTimed, learnt, leftText, ownOf, progressOf, setPaused, shortLeft, stampWork, steadyLeft, titleKey, titlesOf } from './progress'
 import type { Progress, Share } from './progress'
-import { LOOKS_MAX, LOOK_GAP_MS, SCOUT_SYSTEM, SETTLE_MS, beatMs, clearNotes, currentKey, forgetNotes, jobTitle, lookAt, lookKey, noteBrief, noteCall, noteWords, nowText, readReply, withSaid } from './scout'
-import type { Look as ScoutLook } from './scout'
+import { LOOKS_MAX, LOOKS_OPEN, LOOK_GAP_MS, SETTLE_MS, beatMs, clearNotes, currentKey, forgetNotes, itemsOf, jobTitle, lookAt, masked, noteBrief, noteCall, noteWords, nowText, readReply, withSaid } from './scout'
+import type { Item as ScoutItem, Look as ScoutLook } from './scout'
 import { leading, backdropOf, foldNotes, loadView, noteStep, profileOf, registerView, setBackdrop, setProfile, showBackdrop, startNotes } from './view-hooks'
-import type { AgentRun, BackdropName, Plan, PlanStage, PlanState, PlanStep, Prefs, SettingsTab, Speed, StepStatus, ViewProfile } from '../types'
+import type { AgentRun, BackdropName, Past, Plan, PlanStage, PlanState, PlanStep, Prefs, SettingsTab, Speed, StepStatus, ViewProfile } from '../types'
 
 const plans = atom({ plugin: 'mel-progress', key: 'plans' } as const, [])
 const MAX_BARS = 3
@@ -323,8 +324,6 @@ function atHead(p: Plan): Where {
   return w
 }
 
-// the step the pill stands at, named after its stage behind a small separator; none on a finished bar
-const pillStep = (p: Plan, w: Where) => (p.state === 'done' ? '' : (p.stages[w.stage]?.steps[w.step - 1]?.title ?? ''))
 
 const hex = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))
 const mix = (a: number[], b: number[], m: number) => a.map((v, i) => Math.round(v + ((b[i] ?? 0) - v) * m))
@@ -648,7 +647,7 @@ function settleBy($: EngineInterface, at: number, now: number) {
 // kept per bar id with what the track shows of the plan: $.state hands back a fresh copy on every read, so a plan
 // object is never seen twice and could not key the drawings itself
 const drawn = new Map<string, { sig: string; W: number; color: string; track: Track; glideUntil: number }>()
-const trackSig = (p: Plan, now: number) => JSON.stringify([p.state, p.startedAt, p.endedAt, p.stages, shownProgress(p, now).frac, shownProgress(p, now).marks.map(m => Math.round(m * 100)), pillTime(p, now), p.scout?.names ?? null])
+const trackSig = (p: Plan, now: number) => JSON.stringify([p.state, p.startedAt, p.endedAt, p.stages, shownProgress(p, now).frac, shownProgress(p, now).marks.map(m => Math.round(m * 100)), pillText(p, now)])
 
 // how far each bar is, as last worked out: kept for PROGRESS_MS, so a redraw in between draws the same picture, and in
 // whole percents. It never goes back while the bar's steps stay the same (a step running over its time would pull it)
@@ -657,7 +656,7 @@ const progressed = new Map<string, { sig: string; list: string; key: string; at:
 function shownProgress(p: Plan, now: number): Progress {
   const isBatch = p.id === AGENTS
   const atWork = (p.agents ?? []).filter(a => isLiveLook(lookOf(a)))
-  const sig = JSON.stringify([p.state, p.startedAt, p.pausedAt ?? null, p.scout?.at ?? null, p.stages.map(s => s.steps.map(st => [st.title, st.status])), atWork.map(a => [a.id, a.startedAt, a.told?.at ?? null])])
+  const sig = JSON.stringify([p.state, p.startedAt, p.pausedAt ?? null, p.scout?.left ?? null, p.scout?.whole ?? null, p.stages.map(s => s.steps.map(st => [st.title, st.status])), atWork.map(a => [a.id, a.startedAt, a.told?.at ?? null])])
   const held = progressed.get(p.id)
   if (held?.sig === sig && now - held.at < PROGRESS_MS && now >= held.at) return held.value
   // its place too: two steps may have the same words
@@ -669,6 +668,11 @@ function shownProgress(p: Plan, now: number): Progress {
   const whole = (f: number) => Math.floor(f * 100) / 100
   const value = isTimed(p) || isBatch ? heldAt(raw, Math.max(whole(raw.frac), held?.list === list ? held.value.frac : 0)) : raw
   if (value.step) value.step = { ...value.step, frac: Math.max(whole(value.step.frac), held?.list === list && held.key === key ? (held.value.step?.frac ?? 0) : 0) }
+  const isSame = held?.list === list
+  value.left = steadyLeft(value.left, isSame ? held.value.left : null)
+  // the last step ends with the bar
+  const isLast = p.stages.flatMap(s => s.steps).filter(st => !isFinished(st.status)).length === 1
+  if (value.step) value.step.left = isLast ? (value.left ?? 0) : Math.min(value.left ?? Infinity, steadyLeft(value.step.left, isSame && held.key === key ? (held.value.step?.left ?? null) : null) ?? 0)
   progressed.set(p.id, { sig, list, key, at: now, value })
   return value
 }
@@ -681,17 +685,22 @@ function shownShare(a: AgentRun, now: number): Share | null {
   if (held?.sig === sig && now - held.at < PROGRESS_MS && now >= held.at) return held.value
   const before = held?.startedAt === a.startedAt ? held.value : null
   const raw = look === 'error' ? (before ?? { frac: 0, left: 0 }) : agentShare(a, now)
-  const value = raw && { left: raw.left, frac: Math.max(Math.floor(raw.frac * 100) / 100, before?.frac ?? 0) }
+  const value = raw && { left: steadyLeft(raw.left, before?.left ?? null) ?? 0, frac: Math.max(Math.floor(raw.frac * 100) / 100, before?.frac ?? 0) }
   lanes.set(a.id, { sig, startedAt: a.startedAt, at: now, value })
   return value
 }
 // what a bar says of its time; only while it is at work or waits
 const leftLabel = (p: Plan, now: number) => (p.state === 'running' || p.state === 'needs_input' ? leftText(shownProgress(p, now).left) : '')
-// the words of the pill that rides at the head of a bar's fill: the time left; '' where there is none to tell, and the
-// pill names the stage and the step instead
-const pillTime = (p: Plan, now: number) => (p.state === 'needs_input' ? 'Waiting for you' : p.state === 'running' ? leftText(shownProgress(p, now).left) : '')
-// a task bar at work has a line of its own for the step being worked on, under the bar and over its agents
-const hasSection = (p: Plan) => isTimed(p) && (p.state === 'running' || p.state === 'needs_input') && currentKey(p) !== ''
+// the words of the pill that rides at the head of a bar's fill: the time left and nothing else, the time it took once done.
+// Where there is no time to tell (a plan's bar, a failed one) its place in the count. What is worked on has a line of its
+// own under the bar, and that it waits for the person stands beside the title
+function pillText(p: Plan, now: number): string {
+  if (p.state === 'done') return p.endedAt ? elapsed(p.endedAt - p.startedAt) : 'Done'
+  const w = atHead(p)
+  return leftLabel(p, now) || `${Math.min(w.total, w.pos + (p.id === AGENTS ? 0 : 1))} of ${w.total}`
+}
+// a bar at work has a line of its own for the step being worked on, under the bar and over its agents
+const hasSection = (p: Plan) => p.id !== AGENTS && (p.state === 'running' || p.state === 'needs_input') && currentKey(p) !== ''
 // the counts beside a bar's title: "2 of 7 steps · 3 agents at work"
 function countsText(p: Plan): string {
   const steps = p.stages.flatMap(s => s.steps)
@@ -817,7 +826,7 @@ function drawTrack(p: Plan, W: number, now = 0): Track {
   const tips = zones.map(z => z.tip).join('')
   const tipRules = zones.map(z => z.rule)
 
-  // knob: a pill with stage and count, or a round dot with the stage number when narrow
+  // knob: a pill with the time left, or a round dot with the stage number when narrow
   const isNarrow = W < NARROW
   const color = planColor(p)
   const icon = ICON_PATH[p.state]
@@ -832,46 +841,18 @@ function drawTrack(p: Plan, W: number, now = 0): Track {
       done ? `<path d="${ICON_PATH.done}" transform="translate(-6 5) scale(.5)" fill="none" stroke="${INK}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>` : `<text x="0" y="${H / 2 + 4.2}" text-anchor="middle" class="kt">${label}</text>`
     }`
   } else {
-    const time = pillTime(p, now)
-    const name = time ? time : done ? (p.endedAt ? elapsed(p.endedAt - p.startedAt) : 'Done') : single ? (p.stages[0]?.name ?? 'Tasks') : (p.stages[w.stage]?.name ?? '')
-    // the pill carries the time left; a bar that has none to tell (a plan's) the stage name and, past a thin line, the
-    // step at its place
+    const shown = pillText(p, now)
     const iconW = icon ? 16 : 0
-    // at most about half a short track, and never so wide on a long one that it hides the marks around it
-    const maxW = Math.max(80, Math.min(W * 0.55, 320))
-    const room = maxW - (20 + iconW)
-    // the step is set a size smaller and lighter than the stage, past a thin line
-    const stageWidth = (text: string) => labelWidth(text)
-    const stepWidth = (text: string) => labelWidth(text, 11, false)
-    // the step gives way first: shortened, then dropped, before the stage name is
-    const sepW = 15
-    const stepRoom = room - stageWidth(name) - sepW
-    const step = !time && stepRoom >= stepWidth('Abc…') ? fitLabel(pillStep(p, w), stepRoom, 11, false) : ''
-    const shown = step ? name : fitLabel(name, room)
-    const shownW = stageWidth(shown) + (step ? sepW + stepWidth(step) : 0)
     // a running pill is wide enough for its clock too, so the hover swap does not change its size
-    const textW = done ? shownW : Math.max(shownW, CLOCK_W)
+    const textW = done ? labelWidth(shown) : Math.max(labelWidth(shown), CLOCK_W)
     const contentW = iconW + textW
     kw = Math.round(20 + contentW)
     const left = -contentW / 2
     const mid = left + iconW + textW / 2
     knob = `<rect x="${-kw / 2}" y="0" width="${kw}" height="${H}" rx="${H / 2}" fill="${color}"/>`
     if (icon) knob += `<path d="${icon}" transform="translate(${left.toFixed(1)} 5) scale(.5)" fill="none" stroke="${INK}" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>`
-    // the separator is the mark the pill stands on: a stage's capsule at a stage's first step, a step's dot past it
-    const sepMark = (x: number) =>
-      w.step === 1
-        ? `<rect x="${(x - 1).toFixed(1)}" y="${(H - 10) / 2}" width="2" height="10" rx="1" fill="${INK}" fill-opacity=".7"/>`
-        : `<circle cx="${x.toFixed(1)}" cy="${H / 2}" r="1.7" fill="${INK}" fill-opacity=".8"/>`
-    if (step) {
-      // the line is the anchor: the stage ends at it and the step starts after it, so whatever the font's real
-      // widths, the two never run into each other
-      const line = left + iconW + (textW - shownW) / 2 + stageWidth(shown)
-      knob +=
-        `<text x="${line.toFixed(1)}" y="${H / 2 + 4.2}" text-anchor="end" class="kt">${esc(shown)}</text>` +
-        sepMark(line + 7.5) +
-        `<text x="${(line + sepW).toFixed(1)}" y="${(H / 2 + 3.9).toFixed(1)}" class="kt kp">${esc(step)}</text>`
-    } else knob += `<text x="${mid.toFixed(1)}" y="${H / 2 + 4.2}" text-anchor="middle" class="kt">${esc(shown)}</text>`
-    // hovering the track lays a copy of the pill over it, the stage name giving way to the time the plan has run so far
+    knob += `<text x="${mid.toFixed(1)}" y="${H / 2 + 4.2}" text-anchor="middle" class="kt">${esc(shown)}</text>`
+    // hovering the track lays a copy of the pill over it, the time left giving way to the time the plan has run so far
     if (!done) {
       const face = `<rect x="${-kw / 2}" y="0" width="${kw}" height="${H}" rx="${H / 2}" fill="${color}"/>${
         icon ? `<path d="${icon}" transform="translate(${left.toFixed(1)} 5) scale(.5)" fill="none" stroke="${INK}" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>` : ''
@@ -882,26 +863,7 @@ function drawTrack(p: Plan, W: number, now = 0): Track {
   const clampX = (x: number) => Math.max(kw / 2, Math.min(W - kw / 2, x))
   const kx = clampX(fx)
   const kFrom = clampX(from)
-  // the road ahead: each step to come is named in its own stretch of the track, where the name has room and the pill is not
-  const ahead: string[] = []
-  if (isTimed(p) && !done && !isNarrow) {
-    const steps = p.stages.flatMap(s => s.steps)
-    const key = currentKey(p)
-    const open = steps.filter(st => !isFinished(st.status))
-    const current = open.find(st => titleKey(st.title) === key)
-    const first = steps.length - open.length + 1
-    open.filter(st => st !== current).forEach((st, i) => {
-      const x0 = Math.max((ends[first + i - 1] ?? 0) * W, kx + kw / 2, kFrom + kw / 2)
-      const x1 = (ends[first + i] ?? 1) * W
-      const room = x1 - x0 - 14
-      if (room < 30) return
-      const text = fitLabel(ownOf(p.scout?.names, titleKey(st.title)) ?? st.title, room, 10.5, false)
-      if (text.length < 4 && text.endsWith('…')) return
-      ahead.push(`<text x="${((x0 + x1) / 2).toFixed(1)}" y="${H / 2 + 3.7}" text-anchor="middle" class="ah">${esc(text)}</text>`)
-    })
-  }
 
-  // the step name is full white: at .9 it reads under AA (4.5:1) on the amber pill
   // the desktop rebuilds the picture whenever something near it redraws, which starts its animations over: every one
   // is set back by the time since the plan started ({{T}}, liveSource), so a rebuild picks the stream up where it was
   // instead of jumping back. The wave moves one column at a time (steps), as the slider's does, timed from its last
@@ -913,9 +875,7 @@ ${FLICKER_CSS}
 `
   const style = `<style>
 ${isTwinkling ? motion : ''}.kt{font:500 12px 'Anthropic Sans',ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;fill:${INK}}
-.kp{font-size:11px;font-weight:400}
-.ah{font:400 10.5px 'Anthropic Sans',ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;fill:${SCHEMES.dark.dim}}
-@media (prefers-color-scheme:light){.ah{fill:${SCHEMES.light.dim}}.mp{fill:${rgb(mix(acc, [0, 0, 0], 0.3))};opacity:1}.ma{fill:${SCHEMES.light.gutter};opacity:1}}
+@media (prefers-color-scheme:light){.mp{fill:${rgb(mix(acc, [0, 0, 0], 0.3))};opacity:1}.ma{fill:${SCHEMES.light.gutter};opacity:1}}
 ${STILL_CSS}@media (prefers-reduced-motion:reduce){.wm,[class^="q"]{animation:none}${STILL_REDUCED}}
 </style>`
   const hoverStyle = `<style>
@@ -941,7 +901,7 @@ ${STILL_CSS}@media (prefers-reduced-motion:reduce){.wm,[class^="q"]{animation:no
 <linearGradient id="base" x1="0" x2="${fx.toFixed(1)}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${rgb(acc)}" stop-opacity=".05"/><stop offset="1" stop-color="${rgb(acc)}" stop-opacity=".33"/></linearGradient>
 ${streamDefs}</defs>
 <g clip-path="url(#pill)"><rect width="${W}" height="${H}" fill="#808080" fill-opacity=".16"/>
-<g clip-path="url(#fill)"><rect width="${fx.toFixed(1)}" height="${H}" fill="url(#base)"/>${stream}</g>${marks}${ahead.join('')}</g>
+<g clip-path="url(#fill)"><rect width="${fx.toFixed(1)}" height="${H}" fill="url(#base)"/>${stream}</g>${marks}</g>
 ${pill}</svg>`
   // the hover layer: checkpoint areas under a running pill's place, so the pill wins where they meet; tips on top
   const pillArea = timePill ? `<rect class="kb" x="${(kx - kw / 2).toFixed(1)}" y="0" width="${kw}" height="${H}" fill="#000" fill-opacity="0"/>` : ''
@@ -1316,6 +1276,13 @@ const laneShare = (l: Lane, y: number, frac: number) => `<text x="${l.end - 4}" 
 // the words of an agent's pill: the time it has left, or that it waits
 const laneFace = (look: Look, at: Share | null) => (look === 'waiting' ? '?' : look === 'running' && at ? shortLeft(at.left) : '')
 
+// its words, after the stage's where a plan has several, and what stands at its right edge
+function sectionText(p: Plan): string {
+  const key = currentKey(p)
+  const stage = p.stages.length > 1 ? p.stages.find(s => s.steps.some(st => !isFinished(st.status) && titleKey(st.title) === key))?.name : ''
+  return `${stage ? `${stage}: ` : ''}${nowText(p)}`
+}
+const sectionCount = (p: Plan, w: Where) => (p.state === 'needs_input' ? 'waiting for you' : `step ${Math.min(w.total, w.pos + 1)} of ${w.total}`)
 // the line of the step at work: what is being done now, how far that step is and its place in the list
 function sectionSvg(p: Plan, W: number, now: number): { html: string; height: number } {
   const y = 5
@@ -1323,7 +1290,7 @@ function sectionSvg(p: Plan, W: number, now: number): { html: string; height: nu
   const w = atHead(p)
   const color = planColor(p)
   const lane = laneAt(W)
-  const count = `step ${Math.min(w.total, w.pos + 1)} of ${w.total}`
+  const count = sectionCount(p, w)
   const tail = lane || !step ? count : `${share(step.frac)} · ${count}`
   const nameX = 20
   const room = (lane ? lane.x : W - 9 - stripW(tail)) - 10 - nameX
@@ -1332,7 +1299,7 @@ function sectionSvg(p: Plan, W: number, now: number): { html: string; height: nu
     html:
       `<rect class="sb" y="${y}" width="${W}" height="${STRIP_H}" rx="${STRIP_H / 2}"/><rect y="${y}" width="${W}" height="${STRIP_H}" rx="${STRIP_H / 2}" fill="${color}" fill-opacity=".22"/>` +
       `<path d="M8 ${y + 4.5}l4 3.5-4 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="gu"/>` +
-      `<text x="${nameX}" y="${y + 11.5}" class="sn sg">${esc(fitStrip(nowText(p), room))}</text>` +
+      `<text x="${nameX}" y="${y + 11.5}" class="sn sg">${esc(fitStrip(sectionText(p), room))}</text>` +
       (lane && step ? laneSvg(lane, y, step.frac, color, p.state === 'needs_input' ? '?' : shortLeft(step.left)) + laneShare(lane, y, step.frac) : '') +
       `<text x="${W - 9}" y="${y + 11.5}" text-anchor="end" class="sn st">${tail}</text>`,
   }
@@ -1730,56 +1697,25 @@ function trackCells(p: Plan, W: number, t: number): string {
   const single = p.stages.length === 1
   const number = single ? Math.min(w.total, w.pos + 1) : w.stage + 1
   const icon = p.state === 'done' ? '✓' : p.state === 'error' ? '✕' : p.state === 'needs_input' ? '?' : ''
-  let name = ''
-  let count = ''
+  let shown = pillText(p, t)
   if (W < 28) {
     const { left } = shownProgress(p, t)
     const time = p.state === 'running' && left !== null ? shortLeft(left) : ''
     // a time cut short would read as another one: the step's number stands in where it has no room
-    name = icon || (time && cellsOf(time) <= W - 2 ? time : String(number))
-  } else {
-    // the time left where there is one to tell, as on the desktop; else the stage and its count
-    const time = pillTime(p, t)
-    name = time ? time : done ? 'Done' : single ? (p.stages[0]?.name ?? 'Tasks') : (p.stages[w.stage]?.name ?? '')
-    // the pill counts steps only; the agents have their own strips under the bar, and a task bar's line under it the count
-    count = time && isTimed(p) ? '' : p.id === AGENTS ? `${w.pos}/${w.total}` : done ? `${w.total}/${w.total}` : single ? `${number}/${w.total}` : `${w.step}/${w.stageSize}`
-  }
-  const lead = icon && W >= 28 ? `${icon} ` : ''
-  const maxName = W < 28 ? W - 2 : Math.max(3, Math.floor(W * (W < 60 ? 0.75 : 0.55)) - cellsOf(lead) - cellsOf(count) - 5)
-  // the step after the stage, as on the desktop; it gives way first when the bar is short
-  const stepName = W < 28 || p.id === AGENTS || (count === '' && !done) ? '' : pillStep(p, w)
-  const stepRoom = maxName - cellsOf(name) - 3
-  const step = stepName && stepRoom >= 4 ? fit(stepName, stepRoom) : ''
-  const shown = lead + (step ? name : fit(name, maxName))
-  // the separator is the mark the pill stands on, as on the desktop: a stage's bar at its first step, a dot past it
-  const tail = step ? ` ${w.step === 1 ? '│' : '•'} ${step}` : ''
-  const kw = cellsOf(shown) + cellsOf(tail) + (count ? count.length + 1 : 0) + 2
+    shown = fit(icon || (time && cellsOf(time) <= W - 2 ? time : String(number)), W - 2)
+  } else if (icon) shown = `${icon} ${shown}`
+  const kw = cellsOf(shown) + 2
   const kx = Math.round(Math.max(0, Math.min(W - kw, fx - kw / 2)))
   const white = pack(inkOn(color))
-  // the road ahead: a step to come is named in its own stretch of the track, where its name has room right of the pill
+  // a thin line where each step to come begins, unless the pill stands on it
   if (isTimed(p) && !done && W >= 28) {
-    const steps = p.stages.flatMap(s => s.steps)
-    const key = currentKey(p)
-    const open = steps.filter(st => !isFinished(st.status))
-    const current = open.find(st => titleKey(st.title) === key)
-    const first = steps.length - open.length + 1
-    open.filter(st => st !== current).forEach((st, i) => {
-      const x0 = Math.max(Math.round((ends[first + i - 1] ?? 0) * W), kx + kw)
-      const x1 = Math.round((ends[first + i] ?? 1) * W)
-      // the thin line where the stretch begins, unless the pill stands on it
-      if (x0 > kx + kw && x0 < W - 1) g.set(x0, 0, '│', pack(mix(track, isLight ? [0, 0, 0] : [255, 255, 255], 0.3)), pack(track))
-      const room = x1 - x0 - 3
-      if (room < 4) return
-      const text = fit(ownOf(p.scout?.names, titleKey(st.title)) ?? st.title, room)
-      g.text(x0 + 2 + Math.floor((room - cellsOf(text)) / 2), 0, text, pack(dimOn(track, hex(scheme().dim))), pack(track))
-    })
+    for (let i = w.pos + 1; i < w.total; i++) {
+      const x = Math.round((ends[i - 1] ?? 0) * W)
+      if (x > kx + kw && x < W - 1) g.set(x, 0, '│', pack(mix(track, isLight ? [0, 0, 0] : [255, 255, 255], 0.3)), pack(track))
+    }
   }
   pill(g, 0, kx, kx + kw, () => color)
-  let at = kx + 1
-  at += g.text(at, 0, shown, white, pack(color))
-  // the separator in the text's own colour: every cell of the pill reads at AA
-  if (tail) at += g.text(at, 0, tail, white, pack(color))
-  if (count) g.text(at + 1, 0, count, white, pack(color))
+  g.text(kx + 1, 0, shown, white, pack(color))
   return g.encode()
 }
 
@@ -1812,13 +1748,13 @@ function sectionCells(p: Plan, W: number, now: number): string {
   const { step } = shownProgress(p, now)
   const w = atHead(p)
   const lane = laneCols(W)
-  const count = `step ${Math.min(w.total, w.pos + 1)} of ${w.total}`
+  const count = sectionCount(p, w)
   const tail = lane || !step ? count : `${share(step.frac)} · ${count}`
   const dim = pack(dimOn(tint, hex(scheme().dim)))
   const room = (lane ? lane.x - 2 : W - 3 - cellsOf(tail)) - 4
   if (room >= 4) {
     g.text(2, 0, '▸', dim, pack(tint))
-    g.text(4, 0, fit(nowText(p), room), pack(termFg()), pack(tint))
+    g.text(4, 0, fit(sectionText(p), room), pack(termFg()), pack(tint))
   }
   if (lane) laneCells(g, lane, step, color, tint, step ? (p.state === 'needs_input' ? '?' : shortLeft(step.left)) : '')
   g.text(Math.max(0, W - 2 - cellsOf(tail)), 0, tail, dim, pack(tint))
@@ -2554,47 +2490,83 @@ async function syncLabels($: EngineInterface, now: number) {
   if (isMoved && (await read($, isOpen))) await update($, tick, n => n + 1)
 }
 
-// Haiku's looks (scout.ts): each one request of its own, no part of the conversation, and nothing waits for it. The bars go
-// by the words of their steps and the usual times until the first one comes, and for good if none does. One at a time;
-// none in a headless run, on a bar at rest, or with the switch off
+// Haiku's looks (scout.ts): each item of a bar has its own, a request that is no part of the conversation, and nothing waits
+// for it. The bars go by the words of their steps and the usual times until the first ones come, and for good if none
+// does. A few at a time; none in a headless run, on a bar at rest, or with the switch off
 const looks = new Map<string, { key: string; since: number; at: number; count: number; startedAt: number; isDue: boolean }>()
-let isLooking = false
+const openLooks = new Set<string>()
 async function syncScout($: EngineInterface, now: number) {
-  if (!isGuessing || isLooking) return
+  if (!isGuessing) return
   const list = await read($, plans)
-  for (const id of looks.keys()) if (!list.some(p => p.id === id)) looks.delete(id)
+  const seen = new Set<string>()
+  const due: [Plan, ScoutItem][] = []
   for (const p of list) {
+    const items = itemsOf(p)
+    const nameOf = (x: ScoutItem) => JSON.stringify([p.id, x.kind, x.id])
+    for (const x of items) seen.add(nameOf(x))
     // an agent that waits for the person's permission holds its caller up too
     const agents = p.agents ?? []
     if (p.state !== 'running' || !(agents.some(a => a.state === 'running' && isLiveLook(lookOf(a))) || (isTurnLive && !agents.some(a => a.state === 'waiting')))) continue
-    const key = lookKey(p)
-    const held = looks.get(p.id)
-    const was = held?.startedAt === p.startedAt ? held : { key: '', since: now, at: -Infinity, count: 0, startedAt: p.startedAt, isDue: true }
-    if (was.key !== key) {
-      // the first change not yet looked at starts the wait, so many in a row do not put the look off for good
-      looks.set(p.id, { ...was, key, since: was.isDue ? was.since : now, isDue: true })
-      continue
+    const atWork = items.filter(x => x.since !== null).length
+    for (const x of items) {
+      const name = nameOf(x)
+      const startedAt = x.kind === 'agent' ? (x.since ?? 0) : p.startedAt
+      const held = looks.get(name)
+      const was = held?.startedAt === startedAt ? held : { key: '', since: now, at: -Infinity, count: 0, startedAt, isDue: true }
+      if (held !== was || was.key !== x.key) {
+        // the first change not yet looked at starts the wait, so many in a row do not put the look off for good
+        looks.set(name, { ...was, key: x.key, since: was.isDue ? was.since : now, isDue: true })
+        continue
+      }
+      const isTime = was.isDue ? now - was.since >= SETTLE_MS && now - was.at >= LOOK_GAP_MS : x.since !== null && now - was.at >= beatMs(now - x.since, atWork)
+      if (isTime && was.count < LOOKS_MAX) due.push([p, x])
     }
-    const isTime = was.isDue ? now - was.since >= SETTLE_MS && now - was.at >= LOOK_GAP_MS : now - was.at >= beatMs(now - p.startedAt)
-    if (!isTime || was.count >= LOOKS_MAX) continue
-    const look = lookAt(p, now)
-    if (!look) continue
+  }
+  for (const name of looks.keys()) if (!seen.has(name)) looks.delete(name)
+  if (due.length === 0 || openLooks.size >= LOOKS_OPEN) return
+  const surfaces = await Promise.resolve().then(() => $.session.surfaces()).catch(() => [])
+  for (const [p, x] of due) {
+    if (openLooks.size >= LOOKS_OPEN) return
+    const name = JSON.stringify([p.id, x.kind, x.id])
+    // one at a time of each, so an older answer never lands on a newer one
+    if (openLooks.has(name)) continue
+    const was = looks.get(name)
+    const look = lookAt(p, x, now)
+    if (!was || !look) continue
     // counted whatever comes back, so a failing service is asked no more often than a working one
-    looks.set(p.id, { ...was, at: now, count: was.count + 1, isDue: false })
-    const surfaces = await Promise.resolve().then(() => $.session.surfaces()).catch(() => [])
+    looks.set(name, { ...was, at: now, count: was.count + 1, isDue: false })
     if (surfaces.length === 0) continue
-    isLooking = true
+    openLooks.add(name)
     void takeLook($, p.id, p.startedAt, look)
       .catch(() => {})
-      .finally(() => (isLooking = false))
-    return
+      .finally(() => openLooks.delete(name))
   }
 }
 async function takeLook($: EngineInterface, id: string, startedAt: number, look: ScoutLook) {
-  const r = await $.model.complete({ model: 'haiku', system: SCOUT_SYSTEM, prompt: look.prompt, maxTokens: 2500, timeoutMs: 25_000 })
+  const r = await $.model.complete({ model: 'haiku', system: look.system, prompt: look.prompt, maxTokens: look.kind === 'job' ? 1000 : 300, timeoutMs: 25_000 })
   const said = r.isAnswered ? readReply(r.text, look) : null
   if (!said) return
   await update($, plans, list => list.map(p => (p.id === id && p.startedAt === startedAt ? withSaid(p, look, said) : p)))
+}
+
+// what finished here teaches the next estimates (history.ts): read at the start, written as a job or an agent ends. The store
+// is read again before each write, as other sessions add to it too
+const PAST = 'past'
+const learned = new Set<string>()
+async function syncPast($: EngineInterface, list: readonly Plan[]) {
+  const all = list.map(learnt)
+  const fresh = (items: Past[]) => items.filter(p => !learned.has(`${p.i} ${p.t}`)).map(p => ({ ...p, t: masked(p.t).slice(0, TEXT_MAX) }))
+  const jobs = fresh(all.flatMap(x => x.jobs))
+  const agents = fresh(all.flatMap(x => x.agents))
+  if (jobs.length + agents.length === 0) return
+  for (const p of all.flatMap(x => [...x.jobs, ...x.agents])) learned.add(`${p.i} ${p.t}`)
+  if (learned.size > 1000) learned.clear()
+  const held = asKnown((await fromStore($, PAST)) ?? getKnown())
+  const next = { jobs: withPast(held.jobs, jobs, true), agents: withPast(held.agents, agents) }
+  setKnown(next)
+  await Promise.resolve()
+    .then(() => $.store.set(PAST, next))
+    .catch(() => {})
 }
 
 // folds a bar's agent strips away or shows them again; the bar itself stays, its pill naming only the stage and step
@@ -3428,6 +3400,7 @@ export const register: Register = (on, options) => {
     nextStepsMode = asNextMode(held?.nextSteps ?? (held ? undefined : await fromStore($, NEXT_STEPS)))
     isPromptButtonsOn = held ? held.promptButtons !== false : (await fromStore($, PROMPT_BUTTONS)) !== false
     isGuessing = held ? held.timeGuess !== false : (await fromStore($, TIME_GUESS)) !== false
+    setKnown(asKnown(await fromStore($, PAST)))
     isKnowOn = held ? held.shouldKnow !== false : (await fromStore($, SHOULD_KNOW)) !== false
     isVoiceShown = (await hasVoiceCommand($)) === true
     voiceCheckedAt = await $.clock.now()
@@ -3478,6 +3451,7 @@ export const register: Register = (on, options) => {
       const list = await read($, plans)
       forgetGone(list)
       const now = await $.clock.now()
+      await syncPast($, list)
       for (const p of list) if (hasLeft(p, now)) await dropPlan($, p.id, now)
       await syncClocks($, now)
       await syncScout($, now)
@@ -3754,7 +3728,7 @@ export const register: Register = (on, options) => {
           { key: 'twinkle', title: w.fx, about: w.fxd, isOn: isTwinkling, press: () => setOption($, 'twinkle', !isTwinkling) },
           { key: 'speed', title: w.sp, about: isSpeedDrawn ? w.spd.replace('{v}', speedLabel(s).replaceAll(FIGURE_SPACE, '')) : `Off for this screen: see the ${e.surface === 'terminal' ? 'Terminal' : 'Desktop'} tab`, isOn: isSpeedShown, press: () => setChoice($, SPEED_SHOWN, !isSpeedShown) },
           ...(e.surface === 'desktop' ? [{ key: 'context', title: w.cx, about: w.cxd, isOn: isContextShown, press: () => setChoice($, CONTEXT_SHOWN, !isContextShown) }] : []),
-          { key: TIME_GUESS, title: 'Haiku titles and time estimates', about: 'A small Haiku call now and then while a bar is at work (every 45 s to 3 min, and when a step or an agent changes), apart from your conversation; off, the bars keep their own names and usual times', isOn: isGuessing, press: () => setChoice($, TIME_GUESS, !isGuessing) },
+          { key: TIME_GUESS, title: 'Haiku titles and time estimates', about: 'Each step and each agent has a small Haiku of its own that looks at it now and then (every 45 s to 3 min), apart from your conversation; off, the bars keep their own names and usual times', isOn: isGuessing, press: () => setChoice($, TIME_GUESS, !isGuessing) },
           ...(e.surface === 'desktop' ? [{ key: SHOULD_KNOW, title: 'You should know', about: 'On long tasks, a second look at the conversation flags what you might miss; it counts toward your usage', isOn: isKnowOn, press: () => setChoice($, SHOULD_KNOW, !isKnowOn) }] : []),
           { key: PROMPT_BUTTONS, title: w.pb, about: w.pbd, isOn: isPromptButtonsOn, press: () => setChoice($, PROMPT_BUTTONS, !isPromptButtonsOn) },
         ],

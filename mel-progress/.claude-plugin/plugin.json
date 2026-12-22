@@ -1,6 +1,6 @@
 {
   "name": "mel-progress",
-  "version": "3.1.1",
+  "version": "3.2.0",
   "description": "Plan bars with the time left, the step at work and a small bar for every agent above the Claude Code prompt, separate display profiles for the terminal and the desktop app, next steps, prompt buttons and You should know notes for the desktop",
   "author": {
     "name": "melementi",
