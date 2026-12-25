@@ -69,7 +69,7 @@ The mod has no server and no telemetry. Its requests go through Claude Code to t
 
 With a model other than Session picked for one of these, it gets the latest messages of the conversation as text (up to 24 000 characters, what looks like a secret taken out) instead of the whole.
 
-Those prompts, messages, descriptions and search texts are free text and may quote anything, a command or a path among it. What looks like a password, token or key is taken out first, but that is a net with holes: if your agents' prompts must not reach another request, turn the looks off. Commands and results themselves are never sent.
+Those prompts, messages, descriptions and search texts are free text and may quote anything, a command or a path among it. What looks like a password, token or key is taken out first, but that is a net with holes: if your agents' prompts must not reach another request, turn the looks off. A Bash command or a call's result is never sent.
 
 On your computer it keeps, in Claude Code's plugin store: your settings, each session's bars, and the last 30 notes of You should know with the last 30 marked Knew this, and for the time estimates the titles and durations of the last 300 finished jobs and 300 finished agents. The notes and the durations are for all projects together, so one from one project can be part of a look in another. It reads the desktop app's `config.json` for its language and nothing else, and on Windows the registry's language setting.
 
@@ -119,7 +119,7 @@ On the desktop app the footer row under the message box, beside the model picker
 - Click the chip to open the **Context** pane: the session's tokens against its auto-compact window (`424k / 600k (71%)`) and one line for each live agent or teammate (running, waiting or idle) with its tokens and its share of its own window.
 - The settings window on the desktop (`/progress-settings`, or the ⚙) has a **Context bar** row to hide it; it is on by default. The terminal's settings window has no such row. Hidden, the footer is what it was in 2.0.0.
 - If the window size is unknown only the tokens in use show; an agent with no window shows its tokens alone.
-- Data comes from the engine's own `$.session.usage()` and the `session.measure` event, read again every second. The auto-compact window comes from its `summary` breakdown (local estimates, about 40 ms), read only while a desktop draws the chip: after a turn, when the model's window changes, and every 15 s. No model calls, no token cost.
+- Data comes from the engine's own `$.session.usage()` and the `session.measure` event, read again every second while Claude works and every 30 s between turns. The auto-compact window comes from its `summary` breakdown (local estimates, about 40 ms), read only while a desktop draws the chip: after a turn, when the model's window changes, and every 15 s (once a minute between turns). No model calls, no token cost.
 - Desktop only: the terminal, VS Code and mobile get nothing new.
 
 ## Next steps
@@ -130,7 +130,7 @@ Each row has more behind it:
 
 | Button | What it does |
 |---|---|
-| Send | Sends the suggestion as your message, or runs it when it is a slash command. A draft in the box stays |
+| Send | Sends the suggestion as your message; a draft in the box stays. A slash command goes to the box instead, for you to run. One longer than its row is shown whole first, and a second press sends it |
 | Side chat | Asks about it in the side chat, apart from the conversation |
 | ⋯ Add to box | Puts it after the draft you have |
 | ⋯ Give to an agent | Starts a background agent on it, with the latest of the conversation as context. Its report is in its own pane |

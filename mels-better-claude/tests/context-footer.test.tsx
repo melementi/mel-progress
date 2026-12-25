@@ -210,7 +210,8 @@ test('the figure is measured against the auto-compact window, and follows a chan
   expect((await chip(ui))?.props?.label).toBe('▲ 424k / 600k')
   await ui.unmount()
   limit = 848_000
-  await clock.advance(16_000)
+  // between turns it is looked at once a minute
+  await clock.advance(91_000)
   ui = await footer($, 'desktop')
   expect((await chip(ui))?.props?.label).toBe('424k / 848k')
   const asked = usageCalls.filter(c => JSON.stringify(c).includes('breakdown'))

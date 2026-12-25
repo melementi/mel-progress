@@ -133,7 +133,9 @@ export function registerView(on: On) {
 
   on('ui.render', { component: 'ToolGroup' }, async ($, e, next) => {
     const p = await profileOf($, e.surface)
-    if (p.tools !== 'hidden' || e.props.isExpanded || (p.failed && e.props.calls?.some(c => c.isErrored))) return next(e)
+    // an interrupted call is never hidden, nor is a group that holds more than calls
+    const isNews = e.props.isCallsOnly === false || e.props.calls?.some(c => c.isInterrupted || (p.failed && c.isErrored))
+    if (p.tools !== 'hidden' || e.props.isExpanded || isNews) return next(e)
     return $.ui.resolve(e).Box({})
   })
 

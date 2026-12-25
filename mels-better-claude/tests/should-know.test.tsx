@@ -257,6 +257,7 @@ test('the reply is read strictly', async () => {
   expect(parseNote(`tag: Heads up\nnote: ${'x'.repeat(400)}`)).toBe(null)
   expect(parseNote('**tag:** You should know\n**note:** The disk is\u200b full.')).toEqual({ tag: 'You should know', text: 'The disk is full.' })
   expect(cleanPage('a\u001b[31m\nb')).toBe('a\nb')
+  for (const s of ['[see [1]](https://e.example/a)', '[x](https://e.example/a_(b))', '[x][y]\n[y]: https://e.example']) expect(cleanPage(s)).not.toMatch(/\](\(|\[|:)/)
 })
 
 test('the rules of a look', async () => {

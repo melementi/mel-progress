@@ -28,13 +28,28 @@ const noteOf = (id: string): Notes => {
 // holes, not a promise (README)
 export const masked = (s: string) =>
   s
-    .replace(/\b(sk-|ghp_|gho_|ghs_|github_pat_|glpat-|xox[abeprs]-|AKIA|AIza)[\w-]{6,}/g, '…')
+    // a whole private key, or what is left of one that was cut
+    .replace(/-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|$)/g, '…')
+    .replace(/\b(hooks\.slack\.com\/services\/|discord(?:app)?\.com\/api\/webhooks\/)\S+/g, '$1…')
+    // known beginnings of keys; eyJ is a signed token's
+    .replace(/\b(?:sk-|gh[oprsu]_|github_pat_|glpat-|xox[a-z]-|A[KS]IA|AIza|[prs]k_(?:live|test)_|whsec_|hf_|npm_|pypi-|SG\.|eyJ)[\w.-]{6,}/g, '…')
+    // name and password of an address, whatever signs the password has
+    .replace(/(:\/\/[^\s/@:]{0,100}:)\S{1,200}@/g, '$1…@')
+    .replace(/\b((?:set-)?cookie\s{0,3}:)[^\n"'=]{1,80}=[^\n"']{0,4000}/gi, '$1 …')
+    .replace(/(\s(?:-u|--user)[ =]{0,2}[^\s:]{1,100}:)\S+/g, '$1…')
+    .replace(/\b((?:mysql|mariadb)[a-z]{0,10}\s[^\n|;]{0,200}?-p)(?=\S)\S+/g, '$1…')
+    .replace(/(--?(?:password|passwd|pass|token|secret|api-?key)(?:=|\s{1,3}))(?!-)\S+/gi, '$1…')
+    .replace(/(?<![\p{L}\p{N}])((?:[\w-]{0,40}_)?pass(?:phrase|wort)?|şifre|parola|contraseña|sig|signature)(["']?\s{0,3}[:=]\s{0,3})("[^"\n]{0,400}"?|'[^'\n]{0,400}'?|\S+)/giu, '$1$2…')
     .replace(
       /\b(authorization|bearer|basic|[\w-]{0,40}(?:passw(?:or)?d|pwd|secret|token|api[_-]?key|_key)[\w-]{0,20})(["']?\s{0,3}[:=]\s{0,3}|\s{1,3}(?=\S*\d))(?:(?:bearer|basic|token)\s{1,3})?("[^"\n]{0,400}"?|'[^'\n]{0,400}'?|\S+)/gi,
       '$1 …',
     )
     .replace(/(:\/\/)[^\s/@]{1,200}@/g, '$1…@')
     .replace(/\b(?=[\w-]{0,200}\d)(?=[\w-]{0,200}[A-Za-z])[\w-]{24,}/g, '…')
+    // the same in the letters of base64, which are those of a path too: three figures and both cases tell them apart mostly.
+    // Forty of them is the length of an AWS secret
+    .replace(/(?<![\w+/])(?=[A-Za-z+/]{0,39}\d)(?=[A-Z\d+/]{0,39}[a-z])(?=[a-z\d+/]{0,39}[A-Z])[A-Za-z\d+/]{40}(?![\w+/])/g, '…')
+    .replace(/(?<![\w+/])(?=(?:[A-Za-z_+/]{0,60}\d){3})(?=[\w+/]{0,200}[a-z])(?=[\w+/]{0,200}[A-Z])[\w+/]{32,}={0,2}/g, '…')
 // masked before it is cut: a key cut short would no longer look like one
 const kept = (v: unknown, max: number) => masked(str(v, 2000)).slice(0, max).trimEnd()
 
@@ -45,7 +60,8 @@ export function callHint(tool: string, input: Record<string, unknown>): string {
   // a path may be an address: what follows a ? or # stays here
   const path = (str(input.file_path, 400) || str(input.path, 400)).split(/[?#]/)[0]
   if (path) return `${word} ${masked(path.split(/[\\/]/).filter(Boolean).at(-1) ?? '').slice(0, 48)}`.trim()
-  const sought = kept(input.pattern, 48) || kept(input.query, 48)
+  // the query of a search is words; that of a database tool is a command
+  const sought = kept(input.pattern, 48) || (/search/i.test(tool) ? kept(input.query, 48) : '')
   if (sought) return `${word} ${sought}`
   const host = /^https?:\/\/([^/?#@\s]+)(?:[/?#]|$)/.exec(str(input.url, 200))?.[1]
   return host ? `${word} ${host.slice(0, 48)}` : word

@@ -58,6 +58,8 @@ export type AgentDetail = {
   // cache read + creation, counted apart
   cacheTokens: number
   log: ToolEntry[]
+  // when its first call began, which the log may no longer hold
+  startedAt?: number
   messages: { from: 'main' | 'agent'; text: string; at: number }[]
   answer: string
   status: 'running' | 'idle' | 'waiting' | 'done' | 'failed'

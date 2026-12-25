@@ -19,9 +19,10 @@ export function agentMeta(id: string): { model?: string; effort?: string } {
   return meta.get(id) ?? {}
 }
 
-export const LOG_KEPT = 50
+// what the pane shows of the calls; every record is written whole with each call of any agent, so nothing more is kept
+export const LOG_KEPT = 12
 export const MESSAGES_KEPT = 30
-const DETAILS_KEPT = 100
+const DETAILS_KEPT = 60
 const ANSWER_CHARS = 400
 const RECONCILE_MS = 5000
 const LOOP_TOUCH_MS = 60_000
@@ -55,7 +56,7 @@ const trim = (v: string, n: number) => (v.length > n ? v.slice(0, n) : v)
 // carriage return) are dropped, the line breaks stay
 export function clean(v: string): string {
   // eslint-disable-next-line no-control-regex
-  return v.replace(/\t/g, ' ').replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F]/g, '')
+  return v.replace(/\t/g, ' ').replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u200E\u200F\u202A-\u202E\u2066-\u2069]/g, '')
 }
 
 // the figure an agent's tokens show: the larger of what it had, what the list gave live, the turns' sum and the steps' sum
@@ -198,6 +199,7 @@ export async function recordToolStart($: EngineInterface, agentId: string, toolU
       ...d,
       kind: d.kind === 'remote' ? 'subagent' : d.kind,
       steps: d.steps + 1,
+      startedAt: d.startedAt ?? d.log[0]?.startedAt ?? now,
       touchedAt: now,
       log: [...d.log, { tool, startedAt: now, endedAt: null, isError: false }].slice(-LOG_KEPT),
       // a call is its loop at work: a resting or finished agent resumed, a waiting one answered

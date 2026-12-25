@@ -113,7 +113,7 @@ export async function renderAgentPane($: EngineInterface, e: Parameters<EngineIn
   }
   const live = d.status === 'running' || d.status === 'waiting'
   // the strip may be gone (a later batch cleared it): the first call and the last word of the record stand in
-  const began = run?.startedAt ?? d.log[0]?.startedAt
+  const began = run?.startedAt ?? d.startedAt ?? d.log[0]?.startedAt
   const took = began === undefined ? '' : elapsed((run?.endedAt ?? (live ? now : d.touchedAt)) - began)
   const model = run?.model ?? agentMeta(id).model
   const family = familyOf(model)
@@ -154,7 +154,7 @@ export async function renderAgentPane($: EngineInterface, e: Parameters<EngineIn
       {d.log.length > 0 ? (
         <Box flexDirection="column" marginTop={1}>
           <Text bold>Timeline</Text>
-          {d.log.length > TIMELINE_SHOWN ? <Text dimColor>{`… ${d.log.length - TIMELINE_SHOWN} earlier`}</Text> : null}
+          {d.steps > TIMELINE_SHOWN ? <Text dimColor>{`… ${d.steps - TIMELINE_SHOWN} earlier`}</Text> : null}
           {d.log.slice(-TIMELINE_SHOWN).map((l, i) => (
             <Text key={`log-${d.log.length - Math.min(TIMELINE_SHOWN, d.log.length) + i}`} wrap="truncate" dimColor={l.endedAt !== null && !l.isError}>
               {`${mark(l)} ${toolWord(l.tool)}${l.endedAt === null ? '' : ` · ${elapsed(l.endedAt - l.startedAt)}`}`}

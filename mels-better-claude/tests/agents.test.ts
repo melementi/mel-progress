@@ -104,13 +104,13 @@ test('a failed tool call is logged as an error', async ($, on) => {
   expect(details.a1?.log[0]?.isError).toBe(true)
 })
 
-test('the log keeps the last 50 calls and steps keep counting', async ($, on) => {
+test('the log keeps the last 12 calls and steps keep counting', async ($, on) => {
   engine(on)
   answerSpawn(on, 'a1')
   await start($)
   await spawn($)
   for (let i = 0; i < 55; i++) await tool($, 'a1', 'Read', `u${i}`)
-  expect(details.a1?.log.length).toBe(50)
+  expect(details.a1?.log.length).toBe(12)
   expect(details.a1?.steps).toBe(55)
 })
 

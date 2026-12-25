@@ -54,7 +54,7 @@ export async function fetchSuggestions($: EngineInterface, a: FetchArgs): Promis
     const count = tuned().nextCount
     const result = await ask($, 'next', forkPrompt({ askedQuestion: askedQuestion(a.answer), commands: a.withSkills && names.length > 0 ? commandsList(names, COMMANDS_CAP) : undefined, count, avoid: a.avoid }))
     if (!result.isAnswered) return []
-    return parseSuggestions(result.text, new Set(names), count)
+    return parseSuggestions(result.text, new Set(a.withSkills ? names : []), count)
   } catch {
     return []
   } finally {
@@ -78,11 +78,6 @@ async function appendSuggestion($: EngineInterface, text: string): Promise<boole
   return filled?.isFilled === true
 }
 
-// sent as the person's own message, or run as the command it names; why not, '' once it went
-async function sendSuggestion($: EngineInterface, text: string): Promise<string> {
-  const slash = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(text)
-  return sendText($, text, slash?.[1] ?? null, slash?.[2]?.trim() ?? '')
-}
 
 // an agent of its own in the background: it knows nothing of the conversation, so the latest of it goes along
 async function giveToAgent($: EngineInterface, text: string): Promise<string> {
@@ -119,8 +114,21 @@ export function renderCard($: EngineInterface, e: Parameters<EngineInterface['ui
     if (await draftSuggestion($, text)) await act.away()
     else await toast('The message box holds a draft already. "Add to box" under ⋯ puts this after it.')
   }
+  // the words are a model's, shaped by whatever it read, so none goes out that the row does not show whole, and a command
+  // goes to the box, where the person runs it
+  const isShown = (text: string) => card.open === text || !clipped.has(text)
+  const showFirst = async (text: string) => {
+    await act.toggle(text)
+    await toast('This one is longer than its row. Read it whole, then press again.')
+  }
   const send = async (text: string) => {
-    const why = await sendSuggestion($, text)
+    if (!isShown(text)) return showFirst(text)
+    if (text.startsWith('/')) {
+      if (!(await draftSuggestion($, text))) return void (await toast('The message box holds a draft already'))
+      await act.away()
+      return void (await toast('The command is in the box: press Enter to run it'))
+    }
+    const why = await sendText($, text, null, '')
     if (why === '') await act.away()
     else await toast(`Not sent: ${why.slice(0, 80)}`)
   }
@@ -132,6 +140,7 @@ export function renderCard($: EngineInterface, e: Parameters<EngineInterface['ui
     else await toast('The message box did not take it')
   }
   const agent = async (text: string) => {
+    if (!isShown(text)) return showFirst(text)
     const why = await giveToAgent($, text).catch((err: unknown) => (err instanceof Error ? err.message : String(err)))
     if (why === '') await act.drop(text)
     await toast(why === '' ? 'An agent is on it. Its report comes in its own pane.' : `No agent started: ${why.slice(0, 80)}`)
@@ -149,6 +158,8 @@ export function renderCard($: EngineInterface, e: Parameters<EngineInterface['ui
   ]
   const quickW = isWide && hasActions ? (hasSide ? 18 : 6) : 0
   const room = Math.max(8, columns - 6 - (hasActions ? 4 + quickW : 0))
+  const rowText = (s: Suggestion) => clip(s.text, s.isRecommended ? Math.max(8, room - 13) : room)
+  const clipped = new Set(card.items.filter(s => rowText(s) !== s.text).map(s => s.text))
   return (
     <Box key="next" flexDirection="column">
       <Box flexDirection="row" alignItems="center" gap={1}>
@@ -157,7 +168,7 @@ export function renderCard($: EngineInterface, e: Parameters<EngineInterface['ui
         {hasActions ? <Button key="next-more" plain dimColor label={card.isBusy ? 'Thinking…' : '↻ Other ideas'} onPress={() => act.more()} /> : null}
       </Box>
       {card.items.map((s, i) => {
-        const text = clip(s.text, s.isRecommended ? Math.max(8, room - 13) : room)
+        const text = rowText(s)
         const isOpen = hasActions && card.open === s.text
         const mark = s.isRecommended ? <Text dimColor>{'  Recommended'}</Text> : null
         return (
@@ -174,6 +185,11 @@ export function renderCard($: EngineInterface, e: Parameters<EngineInterface['ui
               {hasActions && isWide ? quick(s, i) : null}
               {hasActions ? <Button key={`next-${i + 1}-menu`} plain dimColor label={isOpen ? '⌃' : '⋯'} onPress={() => act.toggle(s.text)} /> : null}
             </Box>
+            {isOpen && text !== s.text ? (
+              <Box marginLeft={3}>
+                <Text wrap="wrap">{s.text}</Text>
+              </Box>
+            ) : null}
             {isOpen ? (
               <Box flexDirection="row" flexWrap="wrap" gap={1} marginLeft={3}>
                 {isWide ? null : quick(s, i)}

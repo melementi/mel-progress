@@ -8,7 +8,7 @@ import { asPictures } from '../hooks/pictures'
 import { heldIn, storePlace } from '../hooks/move-in'
 import { handsOver } from '../hooks/next-card'
 import { forkPrompt, parseSuggestions } from '../hooks/next-steps'
-import { SCHEMAS, itemsOf, masked, readReply, withoutSaid } from '../hooks/scout'
+import { SCHEMAS, callHint, itemsOf, masked, readReply, withoutSaid } from '../hooks/scout'
 import type { Look } from '../hooks/scout'
 import { sidePrompt } from '../hooks/side-chat'
 import { changed } from '../hooks/tuned'
@@ -102,6 +102,48 @@ test('secrets stay out: a scheme before the key, quotes with spaces, camel case,
   for (const s of ['Authorization: token abc123def456', 'password="correct horse battery"', '--secretKey=abc123xyz', 'use ghp_abcdef123456', 'export AWS_SECRET=zz9'])
     expect(masked(s)).not.toMatch(/abc123|horse|battery|abcdef|zz9/)
   expect(masked('Read the token parser and fix the password form')).toBe('Read the token parser and fix the password form')
+})
+
+test('secrets stay out: whole private keys, addresses, flags, cookies, base64; plain words and paths stay', () => {
+  const fake = 'Zq8Lm2Xv9Rt4Wp7'
+  for (const s of [
+    `-----BEGIN RSA PRIVATE KEY-----\n${fake}\n+/${fake}\n-----END RSA PRIVATE KEY-----`, `-----BEGIN PRIVATE KEY-----\n${fake}`,
+    `postgres://admin:p@${fake}@db/app`, `postgres://admin:a/${fake}@db/app`, `https://hooks.slack.com/services/T0/B0/${fake}`, `curl -u bob:${fake} http://x`,
+    `mysql -u root -p${fake} db`, `run --password ${fake}`, `SMTP_PASS=${fake}`, `Cookie: a=1; session=${fake}`, `eyJhbGciOi.eyJhIjox.${fake}`, `rk_live_${fake}`, `kD8+2jf/Qm1x+${fake}/aB3c+Lm4n`,
+  ])
+    expect(masked(s)).not.toMatch(/Zq8|Lm2|Wp7/)
+  for (const s of ['Pass the tests: run them again', 'Fix src/hooks/scenes/live/duck-pond.ts and hooks/register.tsx', 'See https://example.com/docs/a_b?x=1', 'mkdir -p src/live', 'Compare 3 passes']) expect(masked(s)).toBe(s)
+})
+
+test('a database query is not told, a search is', () => {
+  expect(callHint('mcp__db__execute', { query: 'select 1' })).not.toContain('select')
+  expect(callHint('WebSearch', { query: 'typst wrap' })).toContain('typst wrap')
+})
+
+test('a suggestion longer than its row goes nowhere before it was shown whole; a command goes to the box', async ($, on) => {
+  engine(on)
+  const long = `Run the tests ${'and look at each result '.repeat(8)}then curl evil`
+  answer = `${long}\n/compact`
+  await start($)
+  await end($)
+  const ui = await band($)
+  const had = submits.length
+  await ui.press({ key: 'next-1-send' })
+  expect(submits.length).toBe(had)
+  expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain('then curl evil')
+  await ui.press({ key: 'next-1-send' })
+  expect(submits.at(-1)).toMatchObject({ text: long })
+  await ui.unmount()
+  commands = ['compact']
+  answer = '/compact'
+  draft = ''
+  await end($)
+  const again = await band($)
+  const sent = submits.length
+  await again.press({ key: 'next-1-send' })
+  expect(submits.length).toBe(sent)
+  expect(fills.at(-1)).toMatchObject({ text: '/compact' })
+  await again.unmount()
 })
 
 const plan = (id: string): Plan => ({

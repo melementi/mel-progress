@@ -1129,6 +1129,8 @@ const hasContent = (n: unknown): boolean => {
 // time they took; while it thinks out of sight it adds nothing until it stops. Another model starts the average over
 const HISTORY_MS = 60_000
 const SHOW_EVERY_MS = 1000
+// each change of the figure draws the desktop's band anew (40 to 200 KB of pictures), and it is a minute's average
+const WRITE_EVERY_MS = 2000
 // a second with no visible piece while the response streams is a wait, on a tool the API runs itself (the advisor) or
 // the network, not writing: its stretch ends at the last piece, and the figure dims until the response writes again
 const WAIT_MS = 1000
@@ -2980,6 +2982,10 @@ async function writeContext($: EngineInterface, c: { tokens?: number; window?: n
 // so it is read only once a desktop draws the bar or the pane, then after a turn, on another model window and every LIMIT_MS (the
 // person can change it at any time)
 const LIMIT_MS = 15_000
+// between turns the figures stand (session.measure tells of any change), so both reads come seldom
+const CONTEXT_REST_MS = 30_000
+const LIMIT_REST_MS = 60_000
+let ctxReadAt = -Infinity
 let ctxLimit: number | undefined
 let ctxLimitFor: number | undefined
 let ctxLimitAt = 0
@@ -2987,7 +2993,7 @@ let isLimitDue = true
 let isCtxDrawn = false
 async function readLimit($: EngineInterface, window: number | undefined) {
   const now = await $.clock.now()
-  if (!isCtxDrawn || !(isLimitDue || window !== ctxLimitFor || now - ctxLimitAt >= LIMIT_MS)) return
+  if (!isCtxDrawn || !(isLimitDue || window !== ctxLimitFor || now - ctxLimitAt >= (isTurnLive || isCtxPaneOpen ? LIMIT_MS : LIMIT_REST_MS))) return
   // another model: the old limit may not hold for it
   if (window !== ctxLimitFor) ctxLimit = undefined
   isLimitDue = false
@@ -3659,8 +3665,12 @@ export const register: Register = (on, options) => {
     await refreshContext($).catch(() => {})
     $.clock.every(1000, async () => {
       // only a desktop draws it
-      if (isCtxDrawn) await refreshContext($).catch(() => {})
-      await tickSudo($, await $.clock.now()).catch(() => {})
+      const at = await $.clock.now()
+      if (isCtxDrawn && (isTurnLive || isCtxPaneOpen || isLimitDue || at - ctxReadAt >= CONTEXT_REST_MS)) {
+        ctxReadAt = at
+        await refreshContext($).catch(() => {})
+      }
+      await tickSudo($, at).catch(() => {})
       // the session changed under the mod (a /clear, a /resume): its bars are loaded here, as no session.start comes
       const id = await $.session.id()
       if (id !== shownSession && id !== endedSession) await restorePlans($, id)
@@ -4568,7 +4578,7 @@ export const register: Register = (on, options) => {
       // anew every second for a figure nobody sees
       if (!isSpeedShown && !isFinal) return
       const t = performance.now()
-      if (label === lastSpeed.label || (!isFinal && t - lastSpeed.at < SHOW_EVERY_MS)) return
+      if (label === lastSpeed.label || (!isFinal && t - lastSpeed.at < WRITE_EVERY_MS)) return
       lastSpeed.label = label
       lastSpeed.at = t
       void update($, speed, () => value).catch(() => {})

@@ -80,6 +80,8 @@ export const cleanPage = (reply: string) =>
   reply
     .split('\n')
     .map(line => sanitize(line).replace(/!?\[([^\][]{0,300})\]\(([^()\s]{0,500})[^()]{0,300}\)/g, '$1 (`$2`)'))
+    // what that leaves (brackets inside brackets, a link by reference) must not become one either
+    .map(line => line.replace(/\](?=[([])/g, '] ').replace(/^(\s{0,3}\[[^\]]{1,200}\]):/, '$1 :'))
     .join('\n')
     .trim()
 

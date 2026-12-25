@@ -97,6 +97,7 @@ test('a group with a failed call shows while Failed calls is on', async ($, on) 
   const group = (isErrored: boolean) => draw($, 'terminal', 'ToolGroup', { calls: [{ ...call({ isErrored }) }], isActive: false, isExpanded: false })
   expect(await group(true)).toContain('core:ToolGroup')
   expect(await group(false)).toBe('')
+  expect(await draw($, 'terminal', 'ToolGroup', { calls: [{ ...call({ isInterrupted: true }) }], isActive: false, isExpanded: false })).toContain('core:ToolGroup')
 })
 
 test('Clean hides calls in the terminal, the desktop shows them', async ($, on) => {
