@@ -1,0 +1,41 @@
+{
+  "name": "mels-better-claude",
+  "version": "3.2.0",
+  "description": "Plan bars with the time left, the step at work and a small bar for every agent above the Claude Code prompt, separate display profiles for the terminal and the desktop app, next steps, prompt buttons and You should know notes for the desktop",
+  "author": {
+    "name": "melementi",
+    "url": "https://github.com/melementi"
+  },
+  "homepage": "https://github.com/melementi/mels-better-claude",
+  "repository": "https://github.com/melementi/mels-better-claude",
+  "license": "MIT",
+  "userConfig": {
+    "doneBarSeconds": {
+      "type": "number",
+      "title": "Finished bar stays (seconds)",
+      "description": "Seconds a finished bar stays above the prompt while /progress-autoclose is on",
+      "default": 30,
+      "min": 1
+    },
+    "twinkle": {
+      "type": "boolean",
+      "title": "Twinkle the pixel fill",
+      "description": "Animate the dots of the progress fill and of the agent rows. Off, they are drawn still; clocks, glides and status dots still move",
+      "default": true
+    },
+    "minAnswerChars": {
+      "type": "number",
+      "title": "Next steps: shortest answer (characters)",
+      "description": "A turn's answer shorter than this gets no next-steps suggestion",
+      "default": 80,
+      "min": 0
+    },
+    "suggestSkills": {
+      "type": "boolean",
+      "title": "Next steps: suggest slash commands",
+      "description": "Send the session's slash command names with the next-steps request so a suggestion can be one of them",
+      "default": true
+    }
+  },
+  "types": "./types/index.d.ts"
+}

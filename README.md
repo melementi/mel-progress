@@ -1,4 +1,4 @@
-# mel-progress
+# mels-better-claude
 
 Plan bars and live subagent and teammate rows above the Claude Code prompt, with a side pane for each agent.
 
@@ -7,14 +7,14 @@ Forked from plan-progress by Kirill Serditov (zycck/claude-mods), MIT. Based on 
 ## Install
 
 ```
-/plugin install mel-progress --marketplace melementi/mel-progress
+/plugin install mels-better-claude --marketplace melementi/mels-better-claude
 ```
 
 Updates: Claude Code does not update plugins from other people's marketplaces by itself until you allow it. Do that once in `/plugin` (Marketplaces, `mel-mods`, Enable auto-update), or by hand in `~/.claude/settings.json`:
 
 ```json
 "extraKnownMarketplaces": {
-  "mel-mods": { "source": { "source": "github", "repo": "melementi/mel-progress" }, "autoUpdate": true }
+  "mel-mods": { "source": { "source": "github", "repo": "melementi/mels-better-claude" }, "autoUpdate": true }
 }
 ```
 
@@ -24,7 +24,7 @@ The desktop app can start its sessions with updates off (`DISABLE_AUTOUPDATER=1`
 "env": { "FORCE_AUTOUPDATE_PLUGINS": "1" }
 ```
 
-From then on Claude Code looks for a new version within ten minutes of your first message in a session, and uses it from the next start or `/reload-plugins`. To update by hand: `claude plugin marketplace update mel-mods`, then `claude plugin update mel-progress@mel-mods`. Auto-update means you run what this repository publishes, so turn it on only if you trust it.
+From then on Claude Code looks for a new version within ten minutes of your first message in a session, and uses it from the next start or `/reload-plugins`. To update by hand: `claude plugin marketplace update mel-mods`, then `claude plugin update mels-better-claude@mel-mods`. Auto-update means you run what this repository publishes, so turn it on only if you trust it.
 
 A new install hides nothing and changes no colours. In `/progress-settings` you can make the terminal quieter (Terminal tab, Clean or Balanced), put a picture behind the desktop app (Desktop tab, Backdrop), and turn off what costs tokens (see "What it sends and keeps"). To see task bars in the terminal, set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in your shell.
 
@@ -33,10 +33,10 @@ The mod makes no network calls of its own and has no edit gate and no reminders 
 ## What it shows
 
 - **Bars from the session's own task list.** The desktop app's `update_plan` fills the bar `session`; in the terminal `TodoWrite`, `TaskCreate` and `TaskUpdate` fill the bar `tasks`. A list sent with items replaces the steps, `advance`, `done` and `start` move within them, a list with no items clears the bar (as an empty `TodoWrite` does), and all steps done finishes the bar. In the terminal, Claude Code offers the task tools on newer models (Opus 5.6, Sonnet 5.6 and Haiku 5.5 among them) only with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`; without it only the `Agents` and `plan` bars show there. A move with no bar to move (a reload lost it) is ignored until the next full list. A subagent's own list never takes the main bar, and a refused call mirrors nothing. A bar from the app's task list finishes when Claude wraps up the turn (`wrap_up` checks off the whole list).
-- **Model colours.** A bar and an agent row wear the colour of the model that works on them: Opus purple, Sonnet green, Haiku orange, Fable red, any other slate (`mel-progress/hooks/models.ts`). The session's bars follow the session's model, and a finished bar keeps the one it was worked on with; the `Agents` bar takes its agents' colour when they all run on one model, else the session's. Waiting and failed keep amber and red, and every state also has a mark (`?`, `✕`, `✓`) and a word, so a red Fable row and a failed one do not look alike. The agent pane and the Context pane name the model in the same colour.
+- **Model colours.** A bar and an agent row wear the colour of the model that works on them: Opus purple, Sonnet green, Haiku orange, Fable red, any other slate (`mels-better-claude/hooks/models.ts`). The session's bars follow the session's model, and a finished bar keeps the one it was worked on with; the `Agents` bar takes its agents' colour when they all run on one model, else the session's. Waiting and failed keep amber and red, and every state also has a mark (`?`, `✕`, `✓`) and a word, so a red Fable row and a failed one do not look alike. The agent pane and the Context pane name the model in the same colour.
 - **Lines of one bar.** The title and its counts (`2 of 7 steps · 3 agents at work`, on the desktop); the track over the whole width, where the pill at the head of the fill holds the time left and nothing else (`~6m left`, `~1h 23m left`; whole minutes, and it moves only once the estimate clearly did) and a mark stands where each step ends, as far along as it is expected to be (point at one for its name, on the desktop); the line of the step at work (`▸ Drawing the lanes … ~2m … 46% … step 3 of 7`, or `waiting for you`); then one line per agent with a small bar of its own, its time left riding on it and its share beside it. The small bars stand under each other. A window under 440 px (70 columns in the terminal) leaves the small bars out, one under 40 columns the step's line too.
-- **Progress by time.** A task bar's percent is the time worked over the time worked plus the time left, not a count of steps. What is left is a weighted mean of three guides (`mel-progress/hooks/progress.ts`): the usual time of such work, Haiku's latest judgement, and the time already spent. The usual time of a step comes from its words, corrected by the pace of the steps already done and by how long jobs with like words took on this computer; that of an agent from how long 1327 past agents ran and from this computer's own agents, the more so the more alike they are (`mel-progress/hooks/history.ts`), so the estimates get better with use. The job's own Haiku says how much there is in all, each step's how it divides. The `Agents` bar is as far as its agents together and ends with the longest of them, and a step ends no sooner than the agents at work under it. The clock stands while the bar waits for you and between turns, and no share goes back while its list stays the same. Treat it as rough: replayed at random moments of past sessions, the share was off by 16 to 20 points on average for lists and 20 to 23 for agents, and the time left by a factor of 2 to 2.5. The `plan` bar goes by its count.
-- **A Haiku for every item.** While a bar is at work, the job, each open step (the next 12) and each agent at work (up to 40) has a small `$.model.complete` request of its own to Haiku that says how long that one item still needs; the job's also gives it a short title and names what is being worked on now, an agent's gives the agent a title (`mel-progress/hooks/scout.ts`). They are not part of the conversation: no message, no context, no prompt cache touched, nothing waits for them, and nothing they say reaches Claude. What they are told is listed under "What it sends and keeps". An item is looked at 3 s after it appears; the job again when a step changes (15 s apart at least), a step again when its turn comes, and all that are at work every 45 s to 3 min, less often when more than eight are; six requests at a time and 200 per item at most. One costs about $0.0006: some 6 cents for an hour of work on a list, about 2.5 cents more for each agent that runs the whole hour. None in headless runs, on a bar at rest, or with the switch **Haiku titles and time estimates** in `/progress-settings` off. A title once given stays; a teammate keeps its own name before it. It counts in the session's cost figure.
+- **Progress by time.** A task bar's percent is the time worked over the time worked plus the time left, not a count of steps. What is left is a weighted mean of three guides (`mels-better-claude/hooks/progress.ts`): the usual time of such work, Haiku's latest judgement, and the time already spent. The usual time of a step comes from its words, corrected by the pace of the steps already done and by how long jobs with like words took on this computer; that of an agent from how long 1327 past agents ran and from this computer's own agents, the more so the more alike they are (`mels-better-claude/hooks/history.ts`), so the estimates get better with use. The job's own Haiku says how much there is in all, each step's how it divides. The `Agents` bar is as far as its agents together and ends with the longest of them, and a step ends no sooner than the agents at work under it. The clock stands while the bar waits for you and between turns, and no share goes back while its list stays the same. Treat it as rough: replayed at random moments of past sessions, the share was off by 16 to 20 points on average for lists and 20 to 23 for agents, and the time left by a factor of 2 to 2.5. The `plan` bar goes by its count.
+- **A Haiku for every item.** While a bar is at work, the job, each open step (the next 12) and each agent at work (up to 40) has a small `$.model.complete` request of its own to Haiku that says how long that one item still needs; the job's also gives it a short title and names what is being worked on now, an agent's gives the agent a title (`mels-better-claude/hooks/scout.ts`). They are not part of the conversation: no message, no context, no prompt cache touched, nothing waits for them, and nothing they say reaches Claude. What they are told is listed under "What it sends and keeps". An item is looked at 3 s after it appears; the job again when a step changes (15 s apart at least), a step again when its turn comes, and all that are at work every 45 s to 3 min, less often when more than eight are; six requests at a time and 200 per item at most. One costs about $0.0006: some 6 cents for an hour of work on a list, about 2.5 cents more for each agent that runs the whole hour. None in headless runs, on a bar at rest, or with the switch **Haiku titles and time estimates** in `/progress-settings` off. A title once given stays; a teammate keeps its own name before it. It counts in the session's cost figure.
 - **Plans from plan mode.** A plan approved through `ExitPlanMode` becomes the bar `plan`, with its stages and sub-steps.
 - **Waiting on you.** A bar turns amber (`needs_input`) while `AskUserQuestion` or `ExitPlanMode` waits for you (whichever bar is at work), or when a turn ends on a question; your answer takes it back to work.
 - **Agent rows.** Every subagent and teammate gets one row under the bar it was started under (the mod's own `Agents` bar when no task is open): number, Haiku's title (the call's own name until there is one), its small bar, the tool in use, steps, time and tokens, e.g. `Explore … ~2m … 37% … Grep · 12 steps · 42s · 18k`. On a narrow width the row drops tokens first, then the tool. Teammates of a team sit under one team row and rest grey between their turns. Rows over the band's room collapse into `+N more agents · M done`. A finished row folds 5 s after its batch ends; a failed one stays red with `✕` and the word `failed` or `stopped`. An agent that ended without a `turn.complete` (killed, a reload) is settled from `$.agent.list()` every 5 s, so no row stays "running". A workflow agent the list never shows (a remote one) is taken as over only after 30 minutes of silence: no event reaches the mod when a workflow finishes, so its rows wait for that cap (any call, response or turn end of the agent restarts the 30 minutes, and a row whose loop is heard is a normal subagent row). A teammate resting between turns counts as alive: its bar does not auto-close.
@@ -77,7 +77,7 @@ The terminal and the app surfaces (desktop, VS Code, mobile) each have their own
 - **Never hidden:** questions Claude asks, plan approvals, interrupted calls, published artifacts, sent files and charts.
 - **Working notes** are messages Claude writes between tool calls. They show while the turn runs and fold once it has its answer; a turn that ends without one keeps them.
 - **Answer length** is an instruction, not a cut: failures, risks and open questions are still stated, and asking for detail lifts it. It follows the surface that leads the session, so a phone attached to a terminal session keeps the terminal's. Changing it makes the next request read its prompt cache anew.
-- Choices are kept per computer. The defaults are in `mel-progress/hooks/view.ts`, so two computers with the same version start the same.
+- Choices are kept per computer. The defaults are in `mels-better-claude/hooks/view.ts`, so two computers with the same version start the same.
 
 ## Backdrop (desktop)
 
@@ -85,11 +85,11 @@ A still picture behind the desktop app's window, in every session where the mod 
 
 Nothing in them moves and none answers the pointer or plays a sound. The app's text follows the picture, so a light one turns the app light. Other open sessions take a new choice when they next start. A phone attached to the session may show it too. One theme stands per session, so another mod that sets one can replace it.
 
-Cozy Desk is drawn by `art/cozy-desk.py`: change it there and run it again. The other scenes are files of theme-examples 0.6.0 (Apache 2.0, `mel-progress/hooks/scenes/LICENSE`), copied unchanged; `mel-progress/hooks/backdrops.ts` removes their animation when it builds them.
+Cozy Desk is drawn by `art/cozy-desk.py`: change it there and run it again. The other scenes are files of theme-examples 0.6.0 (Apache 2.0, `mels-better-claude/hooks/scenes/LICENSE`), copied unchanged; `mels-better-claude/hooks/backdrops.ts` removes their animation when it builds them.
 
 ## Sudo status
 
-For a computer that gives out passwordless sudo for a time, as a file in `/etc/sudoers.d` that a systemd timer removes. Off, and nothing is looked at or run, unless `~/.claude/mel-progress.json` says where to look:
+For a computer that gives out passwordless sudo for a time, as a file in `/etc/sudoers.d` that a systemd timer removes. Off, and nothing is looked at or run, unless `~/.claude/mels-better-claude.json` says where to look:
 
 ```json
 { "sudo": { "grant": "/etc/sudoers.d/example-grant", "timer": "example-grant.timer" } }
@@ -172,4 +172,4 @@ The settings window changes auto-close, sounds, the speed figure, the Context ba
 
 ## Tests
 
-See `mel-progress/tests/README.md` (`tests/view.test.tsx` covers the display profiles and the tabs): `claude plugin test mel-progress` and the offline harness (`node -r ./b64-polyfill.cjs regress.mjs`, prints `all passed`).
+See `mels-better-claude/tests/README.md` (`tests/view.test.tsx` covers the display profiles and the tabs): `claude plugin test mels-better-claude` and the offline harness (`node -r ./b64-polyfill.cjs regress.mjs`, prints `all passed`).
