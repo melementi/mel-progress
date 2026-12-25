@@ -240,11 +240,11 @@ export async function boot(file, kept = new Map()) {
     everyTick: async () => {
       for (const t of [...every]) if (t.isOn) await t.cb()
     },
-    frameTimers: () => every.filter(t => t.isOn && t.ms < 100).length,
-    // one period of the frame clock alone (timers under 100 ms), as the 33 ms clock fires many times a second;
+    frameTimers: () => every.filter(t => t.isOn && t.ms < 1000).length,
+    // one period of the frame clock alone (timers under a second), as the 33 ms clock fires many times a second;
     // a frame runs on by itself after its timer returns, so the period ends once it has
     frameTick: async () => {
-      for (const t of [...every]) if (t.isOn && t.ms < 100) await t.cb()
+      for (const t of [...every]) if (t.isOn && t.ms < 1000) await t.cb()
       await new Promise(r => setTimeout(r, 0))
     },
     fireTimers: async () => {

@@ -169,7 +169,7 @@ for (const tool of ['mcp__ccd_turn__wrap_up', 'AskUserQuestion']) {
     engine(on)
     await start($)
     await $.turn.start({ turnId: 't0' } as never)
-    await $.tool.call({ tool, tool_use_id: 'u1' } as never)
+    await $.tool.call({ tool, tool_use_id: 'u1', recap: 'Done.', ask: 'Commit it?' } as never)
     await end($)
     expect(forks).toHaveLength(0)
     await $.turn.start({ turnId: 't1' } as never)

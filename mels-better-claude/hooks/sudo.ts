@@ -10,6 +10,8 @@ import type { SudoState } from '../types'
 
 // ~/.claude/mels-better-claude.json: { "sudo": { "grant": "/path/of/the/grant", "timer": "name.timer" } }
 const FILE = '/.claude/mels-better-claude.json'
+// its name when the mod was mel-progress
+const OLD_FILE = '/.claude/mel-progress.json'
 export type SudoPlaces = { grant: string; timer: string }
 export function sudoPlaces(text: string): SudoPlaces | null {
   try {
@@ -64,6 +66,8 @@ let end: number | null = null
 let readAt = -Infinity
 // looks in a row that found a grant with no timer: the tool writes the file just before it starts the timer
 let bare = 0
+// a grant is there and its timer was never read: neither off nor any time can be said
+let isUnread = false
 
 export async function readSudo($: EngineInterface): Promise<SudoState | null> {
   return await read($, sudo)
@@ -75,12 +79,17 @@ async function look($: EngineInterface, at: SudoPlaces, now: number) {
     grantedAt = null
     end = null
     bare = 0
+    isUnread = false
     return
   }
   if (grant.mtimeMs === grantedAt && end !== null && now - readAt < TRUST_MS) return
   const ran = await $.process.run(['systemctl', 'list-timers', at.timer, '--output=json'], { timeoutMs: 3000 }).catch(() => null)
   // an answer that did not come says nothing about the timer: what was known stands
-  if (ran === null || ran.exitCode !== 0) return
+  if (ran === null || ran.exitCode !== 0) {
+    isUnread = grantedAt === null
+    return
+  }
+  isUnread = false
   grantedAt = grant.mtimeMs
   end = timerEnd(ran.stdout, at.timer)
   readAt = now
@@ -94,7 +103,7 @@ export async function tickSudo($: EngineInterface, now: number) {
   try {
     if (places === undefined) {
       const home = await $.env.get('HOME')
-      places = home ? sudoPlaces(await $.fs.read(home + FILE).catch(() => '')) : null
+      places = home ? (sudoPlaces(await $.fs.read(home + FILE).catch(() => '')) ?? sudoPlaces(await $.fs.read(home + OLD_FILE).catch(() => ''))) : null
     }
     if (places === null) return
     if (now - lookedAt >= LOOK_MS) {
@@ -102,7 +111,8 @@ export async function tickSudo($: EngineInterface, now: number) {
       await look($, places, now)
     }
     let next: SudoState | null
-    if (grantedAt === null) next = { kind: 'off' }
+    if (isUnread) next = null
+    else if (grantedAt === null) next = { kind: 'off' }
     else if (end !== null) next = { kind: 'on', left: leftText(end - now) }
     else if (bare >= 2) next = { kind: 'standing' }
     else return

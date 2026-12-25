@@ -16,11 +16,11 @@ Run the harness scripts with `node -r ./b64-polyfill.cjs` (Node before 25 lacks 
 
 The mod has no tool that builds a bar from stages. The harness builds the several-stage bars most cases need with `legacy-bars.mjs` (a test fixture: the old `plan_progress` builder, never shipped) through `E.call`; the task-list paths go through `E.updatePlan` and `E.taskTool`, and `tasklist.test.ts` (plugin test) covers the pure mapping.
 
-`compile.cjs` needs TypeScript: a global or local `typescript` package, or its path in the `TYPESCRIPT` environment variable.
+`compile.cjs` needs TypeScript 5 (7 has no such API): a `typescript` package beside it, or the path of one in the `TYPESCRIPT` environment variable. The scripts write `.mjs` files and `look.html` here, so run them in a copy of the folder.
 
 Another build: compile it anywhere with `stub.mjs` next to it, then `node regress.mjs file:///abs/build.mjs` (`ONLY=case1,case2` runs only those cases) and `node scenarios.mjs file:///abs/build.mjs [SKILL.md] [case prefix]`, which writes `build.results.json` next to the build.
 
-`claude plugin test mels-better-claude` runs `strip.test.ts` (no network on session start, no system prompt section, edits never denied), `tasklist.test.ts`, `agents.test.ts` (agent detail records: steps, tool log, live tokens, teammates, messages, killed agents) and `rows.test.ts` (agent rows: `tool · N steps · 42s · 18k`, narrow widths, team header, "+N more", on the terminal and the desktop) and `pane.test.tsx` (click a row, the agent side pane, `/mel-agents`, `/mel-agent <n>`) with the engine's own test kit; for `tsc`, load the mod once with `claude --plugin-dir mels-better-claude`: Claude Code then writes its API types into `mels-better-claude/.claude-plugin/types`, with a `tsconfig.json` to extend.
+`claude plugin test mels-better-claude` runs `strip.test.ts` (no network on session start, no system prompt section, edits never denied), `tasklist.test.ts`, `agents.test.ts` (agent detail records: steps, tool log, live tokens, teammates, messages, killed agents) and `rows.test.ts` (agent rows: `tool · N steps · 42s · 18k`, narrow widths, team header, "+N more", on the terminal and the desktop) and `pane.test.tsx` (click a row, the agent side pane, `/mel-agents`, `/mel-agent <n>`) and `tuning.test.tsx` (models and efforts, the card's buttons, the side chat, the move from mel-progress, Intelligent UI's settings), among others, with the engine's own test kit; for `tsc`, load the mod once with `claude --plugin-dir mels-better-claude`: Claude Code then writes its API types into `mels-better-claude/.claude-plugin/types`, with a `tsconfig.json` to extend.
 
 ## Live demo (in a Claude Code session, after the mod has reloaded)
 

@@ -54,11 +54,13 @@ async function takeDraft($: EngineInterface): Promise<Draft | null> {
     await Promise.resolve($.ui.toast('Message not sent: no such command here. Your draft stays in the box.')).catch(() => {})
     return null
   }
-  await $.prompt.fill({ text: '', mode: 'replace' })
+  // a box that could not be emptied (a dialog is up) keeps its draft, and sending it too would send it twice
+  if ((await $.prompt.fill({ text: '', mode: 'replace' }))?.isFilled === false) return null
   return { text, command: isCommand ? name : null, args: (slash?.[2] ?? '').trim() }
 }
 
-async function sendDraft($: EngineInterface, { text, command, args }: Draft) {
+// one text as the person's own message, or as the command it names; why it was not sent, '' once it was
+export async function sendText($: EngineInterface, text: string, command: string | null, args: string): Promise<string> {
   let why = ''
   try {
     if (command !== null) await $.command.run({ command, args })
@@ -70,6 +72,11 @@ async function sendDraft($: EngineInterface, { text, command, args }: Draft) {
     why = err instanceof Error ? err.message : String(err)
     $.ui.log(`prompt button: ${why}`)
   }
+  return why
+}
+
+async function sendDraft($: EngineInterface, { text, command, args }: Draft) {
+  const why = await sendText($, text, command, args)
   if (why === '') return
   await restoreDraft($, text)
   await Promise.resolve($.ui.toast(`Message not sent: ${why.slice(0, 60)}. Your draft is back in the box.`)).catch(() => {})

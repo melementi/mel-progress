@@ -93,7 +93,7 @@ const TASK_MARK: Record<PlanStep['status'], string> = { pending: '○', active: 
 const mark = (l: AgentDetail['log'][number]) => (l.endedAt === null ? '●' : l.isError ? '✗' : '✓')
 
 // the pane's body: one Text per fact, so it reads the same wherever it is drawn
-export async function renderAgentPane($: EngineInterface, e: Parameters<EngineInterface['ui']['resolve']>[0], bars: readonly Plan[]) {
+export async function renderAgentPane($: EngineInterface, e: Parameters<EngineInterface['ui']['resolve']>[0], bars: readonly Plan[], shade: 'light' | 'dark' = 'dark') {
   const id = await read($, paneAgent)
   const { Box, Text } = $.ui.resolve(e)
   const now = await $.clock.now()
@@ -135,7 +135,7 @@ export async function renderAgentPane($: EngineInterface, e: Parameters<EngineIn
       <Text bold>{name}</Text>
       <Text>
         <Text dimColor>{spec ? `${facts} · ` : facts}</Text>
-        {spec ? <Text color={family ? MODEL_WORD.dark[family] : undefined}>{spec}</Text> : null}
+        {spec ? <Text color={family ? MODEL_WORD[shade][family] : undefined}>{spec}</Text> : null}
       </Text>
       <Text>{stats}</Text>
       {d.task ? <Text>{`Task: ${d.task.slice(0, TASK_CHARS)}`}</Text> : null}

@@ -9,6 +9,8 @@ function build(from, to) {
   done.add(to)
   const code = fs.readFileSync(from, 'utf8')
   let js = ts.transpileModule(code, {
+    // a .ts file is no JSX: a generic arrow in it reads as a tag otherwise
+    fileName: from,
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React, jsxFactory: 'h' },
   }).outputText.replace(/from ['"]claude-code['"]/g, "from './stub.mjs'")
   // a file of the mod beside it: built next to the output, import named with its extension

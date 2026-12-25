@@ -7,7 +7,7 @@ import type { CtxAgentRow, CtxReading } from './context'
 
 // The Context pane: the session's tokens against its auto-compact window, then each live agent's tokens and share. The reading and the rows come
 // from the caller (the atoms the 1 s tick keeps).
-export async function renderContextPane($: EngineInterface, e: Parameters<EngineInterface['ui']['resolve']>[0], reading: CtxReading | null, rows: readonly CtxAgentRow[]) {
+export async function renderContextPane($: EngineInterface, e: Parameters<EngineInterface['ui']['resolve']>[0], reading: CtxReading | null, rows: readonly CtxAgentRow[], shade: 'light' | 'dark' = 'dark') {
   const { Box, Text } = $.ui.resolve(e)
   return (
     <Box flexDirection="column">
@@ -22,7 +22,7 @@ export async function renderContextPane($: EngineInterface, e: Parameters<Engine
             const family = familyOf(r.model)
             return (
               <Text key={r.id} wrap="truncate">
-                {r.model && family ? <Text color={MODEL_WORD.dark[family]}>{`● ${modelName(r.model)} · `}</Text> : null}
+                {r.model && family ? <Text color={MODEL_WORD[shade][family]}>{`● ${modelName(r.model)} · `}</Text> : null}
                 <Text color={r.level === 'red' ? 'red' : r.level === 'amber' ? 'yellow' : undefined}>
                   {`${clean(r.name)} · ${r.tokens}${r.share ? ` · ${r.share}` : ''}`}
                 </Text>

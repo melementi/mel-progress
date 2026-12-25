@@ -229,10 +229,10 @@ test('a narrow terminal pane shortens the tabs and never cuts a title', async ($
   const mount = (bodyColumns: number) =>
     $.ui.mount({ plugin: 'mels-better-claude', surface: 'terminal', component: 'Pane', requestId: 'settings', props: { title: 'Progress', isFocused: true, bodyColumns, placement: 'dock' }, viewport: { columns: 120, rows: 40, isFullscreen: true } } as never)
   const labels = async (ui: Awaited<ReturnType<typeof mount>>) => (await ui.findAll({ type: 'Button' })).filter(b => String(b.key).startsWith('tab-')).map(b => String(b.props.label))
-  const wide = await mount(56)
-  expect(await labels(wide)).toEqual(['Progress', 'Terminal', 'Desktop', 'Claude Code'])
+  const wide = await mount(66)
+  expect(await labels(wide)).toEqual(['Progress', 'Models', 'Terminal', 'Desktop', 'Claude Code'])
   await wide.unmount()
   const narrow = await mount(39)
-  expect(await labels(narrow)).toEqual(['Bars', 'CLI', 'App', 'Claude'])
+  expect(await labels(narrow)).toEqual(['Bars', 'AI', 'CLI', 'App', 'Claude'])
   await narrow.unmount()
 })

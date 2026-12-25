@@ -16,7 +16,7 @@ function engine(on: On, hasTool = true) {
   runs = []
   mock.env(on, { HOME: '/home/x' })
   on('fs.read', (_, e) => {
-    if (!hasTool || (e as { path: string }).path !== '/home/x/.claude/mels-better-claude.json') throw new Error('ENOENT')
+    if (!hasTool || !(e as { path: string }).path.replace(/\\/g, '/').endsWith('/home/x/.claude/mels-better-claude.json')) throw new Error('ENOENT')
     return { value: JSON.stringify({ sudo: { grant: '/etc/sudoers.d/temp', timer: 'temp-end.timer' } }) } as never
   })
   mock.store(on)
@@ -42,8 +42,8 @@ function engine(on: On, hasTool = true) {
   })
 }
 type Slot = 'SessionMode' | 'PromptHint'
-// the terminal's figure is in the footer row, the desktop's on the hint line under the message box
-const footer = async ($: Engine, surface: 'terminal' | 'desktop', component: Slot = surface === 'desktop' ? 'PromptHint' : 'SessionMode') => {
+// on both screens the figure is first in the footer row; nothing is left on the hint line
+const footer = async ($: Engine, surface: 'terminal' | 'desktop', component: Slot = 'SessionMode') => {
   const props = component === 'SessionMode' ? { modes: [] } : { isDraft: false, isWorking: false, hint: '' }
   const ui = await $.ui.mount({ plugin: 'mels-better-claude', surface, component, props, viewport: { columns: 120, rows: 40, isFullscreen: true } } as never)
   const hit = (await ui.findAll({ type: 'Text' })).find(t => String(t.text ?? '').startsWith('sudo'))
@@ -76,7 +76,7 @@ test('off, granted with its countdown, granted again, revoked, on both surfaces;
   expect(await footer($, 'terminal')).toBe('sudo 29m|warning')
   expect(await footer($, 'desktop')).toBe('sudo 29m|warning')
   // each surface has it in one place only
-  expect(await footer($, 'desktop', 'SessionMode')).toBe(null)
+  expect(await footer($, 'desktop', 'PromptHint')).toBe(null)
   expect(await footer($, 'terminal', 'PromptHint')).toBe(null)
   await clock.advance(10 * 60_000)
   expect(await footer($, 'desktop')).toBe('sudo 19m|warning')

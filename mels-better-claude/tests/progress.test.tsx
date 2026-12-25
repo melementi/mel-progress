@@ -105,7 +105,7 @@ const words = async ($: Engine) => {
   await ui.unmount()
   return out
 }
-const pct = async ($: Engine) => Number(/(\d+)%/.exec(await words($))?.[1])
+const pct = async ($: Engine) => Number((/~[^<%]* (\d+)%/.exec(await track($)) ?? /(\d+)%/.exec(await words($)))?.[1])
 const live = ($: Engine) => $.turn.start({ turnId: 't', prompt: 'x' } as never)
 
 const MIN = 60_000
@@ -246,8 +246,19 @@ test('a step ends no sooner than the agents at work under it', () => {
   expect(held).toBe(agentShare(slow, MIN)?.left ?? -1)
 })
 
-test('Haiku looks once a list has stood, again when a step ends and now and then, with nothing of the conversation', async ($, on) => {
+const EACH = { tuning: { flags: { stepLooks: true } } }
+test('by default one look judges the whole list', async ($, on) => {
   engine(on)
+  await start($)
+  await live($)
+  await todo($, 'Read it', 'Do the thing', 'Tell')
+  await clock.advance(12_000)
+  expect(asks.length).toBe(1)
+  expect([asks[0]!.model, asks[0]!.effort, typeof asks[0]!.schema]).toEqual(['haiku', 'low', 'object'])
+})
+
+test('Haiku looks once a list has stood, again when a step ends and now and then, with nothing of the conversation', async ($, on) => {
+  engine(on, EACH)
   await start($)
   await live($)
   await todo($, 'Read it', 'Do the thing', 'Tell')
@@ -259,7 +270,7 @@ test('Haiku looks once a list has stood, again when a step ends and now and then
   // its title stands in place of the bar's own, the pill has the time left and the line under it what is worked on
   expect(await words($)).toContain('Tidy up')
   const shown = await pictures($)
-  expect(shown.some(p => p.source.includes('id="pill"') && /~\dm left/.test(p.source))).toBe(true)
+  expect(shown.some(p => p.source.includes('id="pill"') && /~\dm \d+%/.test(p.source))).toBe(true)
   expect(shown.find(p => p.alt.startsWith('now: '))?.source).toContain('Reading the files')
   // a step that ends asks again of the job and of the step whose turn it is, and a long quiet stretch now and then of both
   await $.tool.call({ tool: 'TodoWrite', todos: ['Read it', 'Do the thing', 'Tell'].map((content, i) => ({ content, activeForm: content, status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending' })) } as never)
@@ -267,20 +278,21 @@ test('Haiku looks once a list has stood, again when a step ends and now and then
   expect(asks.length).toBe(6)
   await clock.advance(30_000)
   expect(asks.length).toBe(6)
+  // nothing is heard of the work meanwhile, so the next looks take their time
   await clock.advance(3 * MIN)
-  expect(asks.length).toBeGreaterThan(9)
-  expect(asks.length).toBeLessThan(16)
+  expect(asks.length).toBeGreaterThan(6)
+  expect(asks.length).toBeLessThan(10)
 })
 
 test('a failed call leaves the bar on the words of its steps and is not repeated at once', async ($, on) => {
-  engine(on)
+  engine(on, EACH)
   reply = { value: { isAnswered: false, reason: 'api-error', status: 529 } }
   await start($)
   await live($)
   await todo($, 'Read it', 'Do the thing')
   await clock.advance(30_000)
   expect(asks.length).toBe(3)
-  expect(await track($)).toContain('m left')
+  expect(await track($)).toMatch(/~\d+m \d+%/)
 })
 
 test('switched off, no call is made', async ($, on) => {
@@ -290,7 +302,7 @@ test('switched off, no call is made', async ($, on) => {
   await todo($, 'Read it', 'Do the thing')
   await clock.advance(20_000)
   expect(asks).toEqual([])
-  expect(await track($)).toContain('m left')
+  expect(await track($)).toMatch(/~\d+m \d+%/)
 })
 
 test('the percent moves by itself while Claude works, and stands once the turn is over', async ($, on) => {

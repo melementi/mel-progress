@@ -26,10 +26,10 @@ import { starChartSvg } from './scenes/still/star-chart'
 import { teletextCloudsSvg } from './scenes/teletext-clouds'
 import { vectorRangeSvg } from './scenes/vector-range'
 
-// Still pictures behind the desktop app's window. Cozy Desk is our own pixel art (art/cozy-desk.py draws it). The others
+// Pictures behind the desktop app's window. Cozy Desk is our own pixel art (art/cozy-desk.py draws it). The others
 // are the scenes of Anthropic's theme-examples plugin 0.6.0 (Apache 2.0, scenes/LICENSE), files copied unchanged, with
-// the glass that plugin gives each; `still` takes their motion out, and the scenes that plugin plays as shaders are here
-// its own still pictures of them (scenes/still), so nothing here ever moves.
+// the glass that plugin gives each. They stand still unless the person turns motion on: `still` takes the animation out of
+// a drawing, and the scenes that answer the pointer are shaders (moving.tsx) over still pictures of them (scenes/still).
 
 // window: whether the picture is made for a dark or a light window; the app's own text follows it
 export type Backdrop = { title: string; about: string; window: 'dark' | 'light'; glass: ThemeBackdropGlass; scene: () => string }
@@ -98,10 +98,23 @@ export function still(svg: string): string {
     .replace(/(?<=[;{"\s])(?:animation|transition)(?:-[a-z-]+)?\s*:[^;}"]*;?/g, '')
 }
 
-const built = new Map<BackdropName, string>()
+// what a picture does once motion is on. A scene that answers the pointer is one shader for its dark and its light entry
+const LIVE = new Set(['duck-pond', 'falling-sand', 'field-lines', 'garden-beetles', 'koi-pond', 'ripple-tank', 'sea-sparkle', 'semicolony', 'star-chart'])
+export const liveScene = (name: BackdropName): string | null => {
+  const base = name.replace(/-night$/, '')
+  return LIVE.has(base) ? base : null
+}
+export type Motion = 'interactive' | 'animated' | 'still'
+export const motionOf = (name: BackdropName): Motion => (liveScene(name) ? 'interactive' : name === 'cozy' ? 'still' : 'animated')
 
-export function backdropSvg(name: BackdropName): string {
-  let svg = built.get(name)
-  if (svg === undefined) built.set(name, (svg = still(backdropNamed(name)?.scene() ?? '')))
+const built = new Map<string, string>()
+
+export function backdropSvg(name: BackdropName, isMoving = false): string {
+  const key = `${name} ${isMoving}`
+  let svg = built.get(key)
+  if (svg === undefined) {
+    const drawing = backdropNamed(name)?.scene() ?? ''
+    built.set(key, (svg = isMoving ? drawing : still(drawing)))
+  }
   return svg
 }

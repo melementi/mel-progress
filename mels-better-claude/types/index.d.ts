@@ -95,6 +95,23 @@ export type Speed = { rate: number | null; isLive: boolean }
 // the settings window's choices kept in the store: auto-close, the sounds, the footer's figure; rev counts the changes
 export type Prefs = { autoclose: boolean; sounds: boolean; speedShown: boolean; contextShown?: boolean; nextSteps?: 'off' | 'terminal' | 'everywhere'; promptButtons?: boolean; timeGuess?: boolean; shouldKnow?: boolean; lang?: string; rev: number }
 
+// the finer choices of the settings window (hooks/tuning.ts): a model and an effort for each kind of request, and the
+// switches of single features
+export type DutyChoice = { model: 'session' | 'haiku' | 'sonnet' | 'opus' | 'fable'; effort: 'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' }
+export type Tuning = {
+  // looks: the bars' titles and times; next: the Next steps card; know: You should know; chat: the side chat; agent: an
+  // agent started from the card (it takes a model alone)
+  duties: Record<'looks' | 'next' | 'know' | 'chat' | 'agent', DutyChoice>
+  // how often the looks come
+  pace: 'calm' | 'normal' | 'often'
+  // the most suggestions on the card, and the most agent rows under one bar
+  nextCount: number
+  rowCount: number
+  flags: Record<'stepLooks' | 'agentLooks' | 'learn' | 'askAmber' | 'chimeAsk' | 'chimeDone' | 'modelColors' | 'stepLine' | 'agentsBar' | 'sideChat' | 'nextGhost' | 'nextActions' | 'voice' | 'motion', boolean>
+}
+// the side chat (hooks/side-chat.tsx): its questions and answers, never part of the conversation
+export type SideTurn = { q: string; a: string; state: 'writing' | 'done' | 'failed' }
+
 // a "You should know" note of the desktop (hooks/should-know.ts), and the explanation its pane shows
 export type KnowNote = { tag: 'Heads up' | 'You should know'; text: string }
 export type KnowPage = { note: string; body: string; state: 'loading' | 'ready' | 'failed' }
@@ -122,7 +139,7 @@ export type ViewProfile = {
   // the sudo figure, on a computer set up for it
   sudo: boolean
 }
-// the still picture behind the desktop app's window (hooks/backdrops.ts)
+// the picture behind the desktop app's window (hooks/backdrops.ts)
 // a picture's name, or `off`
 export type BackdropName = string
 export type ViewPrefs = { terminal: ViewProfile; app: ViewProfile; backdrop: BackdropName }
@@ -134,7 +151,7 @@ export type Past = { t: string; s: number; k?: string; u?: number; i?: number }
 export type SudoState = { kind: 'off' } | { kind: 'standing' } | { kind: 'on'; left: string }
 
 // `backdrop` is the picture list, opened from the Desktop tab
-export type SettingsTab = 'progress' | 'terminal' | 'app' | 'claude' | 'backdrop'
+export type SettingsTab = 'progress' | 'models' | 'terminal' | 'app' | 'claude' | 'backdrop'
 
 declare module 'claude-code' {
   interface PluginState {
@@ -152,8 +169,13 @@ declare module 'claude-code' {
       ctxAgents: { id: string; name: string; tokens: string; share: string; level: 'normal' | 'amber' | 'red'; model?: string }[]
       // the settings window's choices as this session holds them, counted so each change redraws the footer and the window
       prefs: Prefs | null
+      // the finer choices as this session holds them; null before session start
+      tuning: Tuning | null
+      // the side chat's turns, oldest first
+      sideChat: SideTurn[]
       // the next-steps card on show: the suggestions of the turn that just ended (first is Recommended); null when none is up
-      nextSteps: { items: { text: string; isRecommended: boolean }[]; turnId?: string } | null
+      // `open` is the text of the row whose actions show, `isBusy` while other ideas are asked for
+      nextSteps: { items: { text: string; isRecommended: boolean }[]; turnId?: string; open?: string; isBusy?: boolean } | null
       // the "You should know" note on show, and the one its side pane explains
       knowNote: KnowNote | null
       knowPage: KnowPage | null

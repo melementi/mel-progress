@@ -219,13 +219,14 @@ export const shortLeft = (ms: number) => leftText(ms).replace(' left', '')
 export const jobText = (p: Plan) => [p.title, ...titlesOf(p)].join(' ')
 
 // what a bar has to teach the next ones (hooks/history.ts): the job once all its steps are done, and its agents that ended
-// by themselves. A list checked off at once and an agent that failed or rests between its turns say nothing of time
+// by themselves. A list checked off at once and an agent that failed or rests between its turns say nothing of time,
+// nor does a remote one, whose end is a guess
 const LEAST_S = 10
 export function learnt(p: Plan): { jobs: Past[]; agents: Past[] } {
   const steps = stepsOf(p)
   const s = Math.round(workedMs(p, p.endedAt ?? 0) / 1000)
   const isJob = isTimed(p) && p.state === 'done' && p.endedAt !== null && steps.length > 1 && s >= LEAST_S
-  const agents = (p.agents ?? []).filter(a => a.state === 'done' && a.endedAt !== null && a.kind !== 'teammate' && a.endedAt - a.startedAt >= LEAST_S * 1000)
+  const agents = (p.agents ?? []).filter(a => a.state === 'done' && a.endedAt !== null && a.kind !== 'teammate' && a.kind !== 'remote' && a.endedAt - a.startedAt >= LEAST_S * 1000)
   return {
     jobs: isJob ? [{ t: jobText(p), s, u: steps.reduce((n, st) => n + stepSeconds(st.title), 0), i: p.startedAt }] : [],
     agents: agents.map(a => ({ t: a.title, s: Math.round(((a.endedAt ?? 0) - a.startedAt) / 1000), k: familyOf(a.model) ?? '', i: a.startedAt })),

@@ -1,7 +1,9 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On, TurnStepResult } from 'claude-code'
 
-import { backdropNamed, backdropSvg } from './backdrops'
+import { backdropNamed, backdropSvg, liveScene } from './backdrops'
+import { overShader } from './moving'
+import { readTuning } from './tuned'
 import { answerSection, asView, foldable, hidesResult, hidesUse, profileKey } from './view'
 import type { BackdropName, ViewPrefs, ViewProfile } from '../types'
 
@@ -23,6 +25,9 @@ function readStored($: EngineInterface): Promise<ViewPrefs> {
     .catch(() => undefined)
     .then(asView))
 }
+
+// the store was filled anew under the mod (move-in.ts): what was read of it before says nothing
+export const forgetStored = () => void (stored = null)
 
 export async function profileOf($: EngineInterface, surface: string): Promise<ViewProfile> {
   return ((await read($, view)) ?? (await readStored($)))[profileKey(surface)]
@@ -48,15 +53,23 @@ export async function showBackdrop($: EngineInterface) {
   if (picture) await $.theme.set({ backdrop: { scene: name, glass: picture.glass }, overrideColorScheme: picture.window })
 }
 
+// the one change laid over what the store holds by now, so a choice made in another open session is not taken back
+async function keep($: EngineInterface, whole: ViewPrefs, change: (held: ViewPrefs) => ViewPrefs) {
+  await Promise.resolve()
+    .then(async () => {
+      const held = await $.store.get(VIEW).catch(() => undefined)
+      await $.store.set(VIEW, held === undefined ? whole : change(asView(held)))
+    })
+    .catch(() => {})
+}
+
 export async function setBackdrop($: EngineInterface, name: BackdropName) {
   const kept = await readStored($)
   let next = kept
   await update($, view, held => (next = { ...(held ?? kept), backdrop: name }))
   // a /clear or a /resume wipes the session's own copy: what is read then is the choice made now, not the one at load
   stored = Promise.resolve(next)
-  await Promise.resolve()
-    .then(() => $.store.set(VIEW, next))
-    .catch(() => {})
+  await keep($, next, held => ({ ...held, backdrop: name }))
   // the person asked for none, so the session's theme goes
   if (name === 'off') await $.theme.clear()
   else await showBackdrop($)
@@ -73,9 +86,7 @@ export async function setProfile($: EngineInterface, key: 'terminal' | 'app', ch
   if (change.tips !== undefined) $.ui.invalidate('ui.offer')
   // a /clear or a /resume wipes the session's own copy: what is read then is the choice made now, not the one at load
   stored = Promise.resolve(next)
-  await Promise.resolve()
-    .then(() => $.store.set(VIEW, next))
-    .catch(() => {})
+  await keep($, next, held => ({ ...held, [key]: { ...held[key], ...change } }))
 }
 
 // the profile of the surface that leads the session: the terminal under the REPL, else the first app attached
@@ -160,11 +171,12 @@ export function registerView(on: On) {
     return $.ui.resolve(e).Box({})
   })
 
-  on('ui.render', { component: 'Backdrop' }, ($, e, next) => {
+  on('ui.render', { component: 'Backdrop' }, async ($, e, next) => {
     const picture = backdropNamed(e.props.scene)
     if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.plugin !== 'mels-better-claude' || !picture) return next(e)
-    const { Svg } = $.ui.resolve(e)
-    return <Svg source={backdropSvg(e.props.scene)} alt={picture.about} />
+    const { Shader, Svg } = $.ui.resolve(e)
+    if (!(await readTuning($)).flags.motion) return <Svg source={backdropSvg(e.props.scene)} alt={picture.about} />
+    return overShader(Shader, liveScene(e.props.scene), <Svg isInteractive source={backdropSvg(e.props.scene, true)} alt={picture.about} />)
   })
 
   on('ui.tip', async ($, e, next) => {

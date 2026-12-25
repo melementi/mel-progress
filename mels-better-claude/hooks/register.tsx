@@ -7,9 +7,16 @@ import { AGENTS_ID, SESSION_ID, TASKS_ID, UPDATE_PLAN_TOOL, WRAP_UP_TOOL, finish
 import type { UpdatePlanInput } from './tasklist'
 import { VOICE_RECHECK_MS, hasVoiceCommand, pressSend, pressVoice, renderButtons } from './prompt-buttons'
 import { renderContextPane } from './context-pane'
-import { asNextMode, draftSuggestion, fetchSuggestions, forkInFlight, renderCard, resetFork } from './next-card'
+import { asNextMode, fetchSuggestions, forkInFlight, handsOver, renderCard, resetFork } from './next-card'
 import type { NextMode } from './next-card'
 import { KNOW_PANE, renderKnowPane, renderNote, resetKnow, startWatch, watchTurn } from './should-know-card'
+import { SIDE_PANE, openSide, renderSide, resetSide, settleSide } from './side-chat'
+import { DUTIES, EFFORTS, MODELS, PACES, COUNTS, ROW_COUNTS, effortOf, paceFactor } from './tuning'
+import type { Duty, Flag } from './tuning'
+import { loadTuning, readTuning, setTuning, tuned } from './tuned'
+import { moveIn } from './move-in'
+import { readPictures, setPictures } from './pictures'
+import type { Pictures } from './pictures'
 import { MODEL_COLOR, MODEL_WORD, familyOf, modelName, sharedFamily } from './models'
 import type { ModelFamily } from './models'
 import { ctxAgentRows, ctxChip, ctxFigure } from './context'
@@ -18,15 +25,15 @@ import { readSudo, sudoFigure, tickSudo } from './sudo'
 import { SEP, elapsed, lookOf, rowTail, rowText, teamText } from './rows'
 import type { Look } from './rows'
 import type { Suggestion } from './next-steps'
-import { BACKDROP_NAMES, backdropNamed, backdropTitle } from './backdrops'
+import { BACKDROP_NAMES, backdropNamed, backdropTitle, motionOf } from './backdrops'
 import { PRESETS, presetOf } from './view'
 import type { Preset } from './view'
 import { TEXT_MAX, asKnown, getKnown, setKnown, withPast } from './history'
 import { agentShare, heldAt, isTimed, learnt, leftText, ownOf, progressOf, setPaused, shortLeft, stampWork, steadyLeft, titleKey, titlesOf } from './progress'
 import type { Progress, Share } from './progress'
-import { LOOKS_MAX, LOOKS_OPEN, LOOK_GAP_MS, SETTLE_MS, beatMs, clearNotes, currentKey, forgetNotes, itemsOf, jobTitle, lookAt, masked, noteBrief, noteCall, noteWords, nowText, readReply, withSaid } from './scout'
+import { FAILS_MAX, LOOKS_MAX, LOOKS_OPEN, LOOK_GAP_MS, QUIET, REST_MS, SCHEMAS, SETTLE_MS, beatMs, clearNotes, currentKey, forgetNotes, heardAt, itemsOf, jobTitle, lookAt, masked, noteBrief, noteCall, noteWords, nowText, readReply, withSaid, withoutSaid } from './scout'
 import type { Item as ScoutItem, Look as ScoutLook } from './scout'
-import { leading, backdropOf, foldNotes, loadView, noteStep, profileOf, registerView, setBackdrop, setProfile, showBackdrop, startNotes } from './view-hooks'
+import { leading, backdropOf, forgetStored, foldNotes, loadView, noteStep, profileOf, registerView, setBackdrop, setProfile, showBackdrop, startNotes } from './view-hooks'
 import type { AgentRun, BackdropName, Past, Plan, PlanStage, PlanState, PlanStep, Prefs, SettingsTab, Speed, StepStatus, ViewProfile } from '../types'
 
 const plans = atom({ plugin: 'mels-better-claude', key: 'plans' } as const, [])
@@ -45,11 +52,14 @@ const context = atom({ plugin: 'mels-better-claude', key: 'context' } as const, 
 // the live agents' context rows as last read (the Context pane draws them); written only when one moved
 const ctxAgents = atom({ plugin: 'mels-better-claude', key: 'ctxAgents' } as const, [] as CtxAgentRow[])
 // the next-steps card on show (the suggestions of the turn that just ended); null when none is up
-const nextSteps = atom({ plugin: 'mels-better-claude', key: 'nextSteps' } as const, null as { items: Suggestion[]; turnId?: string } | null)
+const nextSteps = atom({ plugin: 'mels-better-claude', key: 'nextSteps' } as const, null as { items: Suggestion[]; turnId?: string; open?: string; isBusy?: boolean } | null)
 const STRIP_H = 16
 const STRIP_GAP = 2
 // rows of strips per bar, the "+N more" row included: the band above the prompt has room for about 300 px
-const stripBudget = (bars: number) => (bars >= 3 ? 3 : bars === 2 ? 4 : 5)
+const stripBudget = (bars: number) => {
+  const most = tuned().rowCount
+  return bars >= 3 ? Math.min(3, most) : bars === 2 ? Math.max(3, most - 1) : most
+}
 const FOLD_MS = 5000 // finished strips stay this long, failed ones stay until the bar closes
 
 // one lightness for every state (OKLCH L .55, hues of the desktop's violet, amber, red and green), so no state
@@ -68,7 +78,7 @@ const mainModel = atom({ plugin: 'mels-better-claude', key: 'mainModel' } as con
 let sessionModel = ''
 // a bar's model family: the one its agents share on the mod's own Agents bar, else the model it was worked on with
 const planFamily = (p: Plan): ModelFamily | null =>
-  (p.id === AGENTS ? sharedFamily((p.agents ?? []).map(a => a.model)) : null) ?? familyOf(p.model ?? sessionModel)
+  !tuned().flags.modelColors ? null : (p.id === AGENTS ? sharedFamily((p.agents ?? []).map(a => a.model)) : null) ?? familyOf(p.model ?? sessionModel)
 // a bar at work or finished wears its model's colour; one that waits or failed the state's, which its icon names too
 function planColor(p: Plan): string {
   const f = p.state === 'running' || p.state === 'done' ? planFamily(p) : null
@@ -636,11 +646,15 @@ const PICTURE_STAND_MS = 250
 // One timer at a time, when the first glide or morph still under way is over; a draw then queues the next. One due
 // sooner than the timer waiting takes its place, else a later end queued first would hold the earlier picture on
 let settleDue = 0
+let settling: { cancel: () => void } | null = null
 function settleBy($: EngineInterface, at: number, now: number) {
   if (at <= now || (settleDue > now && settleDue <= at)) return
   settleDue = at
-  $.clock.after(at - now, () => {
-    if (settleDue === at) settleDue = 0
+  // the timer it takes the place of would only draw the band once more for nothing
+  settling?.cancel()
+  settling = $.clock.after(at - now, () => {
+    settleDue = 0
+    settling = null
     void update($, tick, n => n + 1).catch(() => {})
   })
 }
@@ -652,11 +666,20 @@ const trackSig = (p: Plan, now: number) => JSON.stringify([p.state, p.startedAt,
 // how far each bar is, as last worked out: kept for PROGRESS_MS, so a redraw in between draws the same picture, and in
 // whole percents. It never goes back while the bar's steps stay the same (a step running over its time would pull it)
 const PROGRESS_MS = 5000
+const sigs = new WeakMap<Plan, string>()
+function sigOf(p: Plan): string {
+  const known = sigs.get(p)
+  if (known !== undefined) return known
+  const atWork = (p.agents ?? []).filter(a => isLiveLook(lookOf(a)))
+  const sig = JSON.stringify([p.state, p.startedAt, p.pausedAt ?? null, p.scout?.left ?? null, p.scout?.whole ?? null, p.stages.map(s => s.steps.map(st => [st.title, st.status])), atWork.map(a => [a.id, a.startedAt, a.told?.at ?? null])])
+  sigs.set(p, sig)
+  return sig
+}
 const progressed = new Map<string, { sig: string; list: string; key: string; at: number; value: Progress }>()
 function shownProgress(p: Plan, now: number): Progress {
   const isBatch = p.id === AGENTS
-  const atWork = (p.agents ?? []).filter(a => isLiveLook(lookOf(a)))
-  const sig = JSON.stringify([p.state, p.startedAt, p.pausedAt ?? null, p.scout?.left ?? null, p.scout?.whole ?? null, p.stages.map(s => s.steps.map(st => [st.title, st.status])), atWork.map(a => [a.id, a.startedAt, a.told?.at ?? null])])
+  // a frame asks for the same bar object several times, thirty times a second
+  const sig = sigOf(p)
   const held = progressed.get(p.id)
   if (held?.sig === sig && now - held.at < PROGRESS_MS && now >= held.at) return held.value
   // its place too: two steps may have the same words
@@ -689,18 +712,21 @@ function shownShare(a: AgentRun, now: number): Share | null {
   lanes.set(a.id, { sig, startedAt: a.startedAt, at: now, value })
   return value
 }
+// the pill of a bar with a time to tell holds its share too, so the figure beside the title is left out there
+const hasShareInPill = (p: Plan, now: number) => leftLabel(p, now) !== ''
 // what a bar says of its time; only while it is at work or waits
 const leftLabel = (p: Plan, now: number) => (p.state === 'running' || p.state === 'needs_input' ? leftText(shownProgress(p, now).left) : '')
-// the words of the pill that rides at the head of a bar's fill: the time left and nothing else, the time it took once done.
+// the words of the pill that rides at the head of a bar's fill: the time left and the share done ("~13m 41%"), the time it took once done.
 // Where there is no time to tell (a plan's bar, a failed one) its place in the count. What is worked on has a line of its
 // own under the bar, and that it waits for the person stands beside the title
 function pillText(p: Plan, now: number): string {
   if (p.state === 'done') return p.endedAt ? elapsed(p.endedAt - p.startedAt) : 'Done'
   const w = atHead(p)
-  return leftLabel(p, now) || `${Math.min(w.total, w.pos + (p.id === AGENTS ? 0 : 1))} of ${w.total}`
+  if (hasShareInPill(p, now)) return `${leftLabel(p, now).replace(' left', '')} ${percent(p, now)}%`
+  return `${Math.min(w.total, w.pos + (p.id === AGENTS ? 0 : 1))} of ${w.total}`
 }
 // a bar at work has a line of its own for the step being worked on, under the bar and over its agents
-const hasSection = (p: Plan) => p.id !== AGENTS && (p.state === 'running' || p.state === 'needs_input') && currentKey(p) !== ''
+const hasSection = (p: Plan) => tuned().flags.stepLine && p.id !== AGENTS && (p.state === 'running' || p.state === 'needs_input') && currentKey(p) !== ''
 // the counts beside a bar's title: "2 of 7 steps · 3 agents at work"
 function countsText(p: Plan): string {
   const steps = p.stages.flatMap(s => s.steps)
@@ -928,7 +954,7 @@ const agentColor = (s: AgentRun['state']) => (s === 'running' ? stateColor('runn
 // "rest" colour (SCHEMES.word.rest) is the same grey tuned for contrast on a light and a dark page: this one is the dot's
 const REST_COLOR = '#8A8A8A'
 // an agent's row, as its bar: the model's colour at work and finished, the state's while it waits or once it failed
-const rowFamily = (a: AgentRun, look: Look): ModelFamily | null => (look === 'running' || look === 'done' ? familyOf(a.model) : null)
+const rowFamily = (a: AgentRun, look: Look): ModelFamily | null => (tuned().flags.modelColors && (look === 'running' || look === 'done') ? familyOf(a.model) : null)
 function rowColor(a: AgentRun, look: Look): string {
   if (look === 'rest') return REST_COLOR
   const f = rowFamily(a, look)
@@ -1803,7 +1829,7 @@ function stripCells(v: AgentView, nums: Map<string, number>, W: number, now: num
     const indent = a.depth > 0 || teamOf(a) ? 2 : 0
     // a running agent's dot breathes; a resting teammate's stands grey
     // a finished, waiting or failed one has its mark there instead, in a colour that reads as text does
-    const dotColor = look === 'running' ? mix(tint, c, 0.3 + 0.7 * q(wave(now, 1100))) : look === 'rest' ? c : wordOn(tint, hex(word(rowFamily(a, look))))
+    const dotColor = look === 'running' ? mix(tint, c, 0.3 + 0.7 * q(isTwinkling ? wave(now, 1100) : 1)) : look === 'rest' ? c : wordOn(tint, hex(word(rowFamily(a, look))))
     g.text(2 + indent, 0, LOOK_GLYPH[look], pack(dotColor), pack(tint))
     const spec = [a.model ? modelName(a.model) : '', a.effort ?? ''].filter(Boolean).join(' · ')
     const title = (a.depth > 0 ? '↳ ' : '') + a.title
@@ -1873,14 +1899,24 @@ const isGliding = (p: Plan, t: number) => {
 const isAnimated = (p: Plan, t: number) =>
   (isTwinkling && isTurnLive && p.state === 'running') || (hasRunningAgents(p) && (band?.hasRows !== false || (isTwinkling && p.state === 'running'))) || isGliding(p, t)
 
+// what needs every frame: a glide, and the twinkle of what is at work. The rest (an agent's clock, a row that waits) goes by the second
+const isFast = (p: Plan, t: number) => isGliding(p, t) || (isTwinkling && ((isTurnLive && p.state === 'running') || (p.agents ?? []).some(a => lookOf(a) === 'running')))
+const FAST_MS = 33
+const SLOW_MS = 500
+let framesMs = 0
+
 // the 30 fps clock runs only while a terminal band has something moving; the second timer starts and stops it
 function syncFrames($: EngineInterface, now: number) {
   const isRested = refusedAt === null || now - refusedAt >= 1000
   const isWanted = band !== null && isRested && band.list.some(p => isAnimated(p, now))
-  if (isWanted && !frames) frames = $.clock.every(33, () => void animate($))
-  if (!isWanted && frames) {
+  const ms = isWanted && band !== null && band.list.some(p => isFast(p, now)) ? FAST_MS : SLOW_MS
+  if (frames && (!isWanted || framesMs !== ms)) {
     frames.cancel()
     frames = null
+  }
+  if (isWanted && !frames) {
+    framesMs = ms
+    frames = $.clock.every(ms, () => void animate($))
   }
 }
 
@@ -2065,12 +2101,18 @@ async function animate($: EngineInterface) {
 }
 
 
+// the shade of a pane's page, for the words in a model's colour: a picture behind the app says which, else the tint
+async function paneShade($: EngineInterface, surface: string): Promise<'light' | 'dark'> {
+  const picture = surface === 'terminal' ? null : backdropNamed(await backdropOf($))
+  return picture?.window ?? (isLight ? 'light' : 'dark')
+}
+
 // ---------- engine glue ----------
 
 // the engine's player first (afplay on macOS); PowerShell where it cannot play
 function play($: EngineInterface, name: 'decision' | 'done') {
   // turned off in the settings window
-  if (!isSoundOn) return
+  if (!isSoundOn || !tuned().flags[name === 'decision' ? 'chimeAsk' : 'chimeDone']) return
   const file = `${$.plugin.root}/sounds/${name}.wav`.replace(/\//g, '\\')
   // the path goes in through the environment: written into the command, a quote in it (C:\Users\O'Brien) ends the string
   const viaPowerShell = async () =>
@@ -2493,15 +2535,25 @@ async function syncLabels($: EngineInterface, now: number) {
 // Haiku's looks (scout.ts): each item of a bar has its own, a request that is no part of the conversation, and nothing waits
 // for it. The bars go by the words of their steps and the usual times until the first ones come, and for good if none
 // does. A few at a time; none in a headless run, on a bar at rest, or with the switch off
-const looks = new Map<string, { key: string; since: number; at: number; count: number; startedAt: number; isDue: boolean }>()
+const looks = new Map<string, { key: string; since: number; at: number; count: number; startedAt: number; isDue: boolean; fails: number }>()
+// looks that failed in a row, whatever the item, and until when all of them rest for it
+let failsInRow = 0
+let restsUntil = -Infinity
 const openLooks = new Set<string>()
 async function syncScout($: EngineInterface, now: number) {
-  if (!isGuessing) return
+  if (!isGuessing || now < restsUntil) return
   const list = await read($, plans)
+  if (list.length === 0) return void looks.clear()
+  // nobody sees the bars: nothing to ask for
+  if (!(await read($, isOpen))) return
+  const t = tuned()
+  const want = { isEach: t.flags.stepLooks, agents: t.flags.agentLooks }
+  const factor = paceFactor(t)
   const seen = new Set<string>()
   const due: [Plan, ScoutItem][] = []
   for (const p of list) {
-    const items = itemsOf(p)
+    if (p.id === AGENTS && !t.flags.agentsBar) continue
+    const items = itemsOf(p, want)
     const nameOf = (x: ScoutItem) => JSON.stringify([p.id, x.kind, x.id])
     for (const x of items) seen.add(nameOf(x))
     // an agent that waits for the person's permission holds its caller up too
@@ -2512,19 +2564,25 @@ async function syncScout($: EngineInterface, now: number) {
       const name = nameOf(x)
       const startedAt = x.kind === 'agent' ? (x.since ?? 0) : p.startedAt
       const held = looks.get(name)
-      const was = held?.startedAt === startedAt ? held : { key: '', since: now, at: -Infinity, count: 0, startedAt, isDue: true }
+      const was = held?.startedAt === startedAt ? held : { key: '', since: now, at: -Infinity, count: 0, startedAt, isDue: true, fails: 0 }
       if (held !== was || was.key !== x.key) {
         // the first change not yet looked at starts the wait, so many in a row do not put the look off for good
         looks.set(name, { ...was, key: x.key, since: was.isDue ? was.since : now, isDue: true })
         continue
       }
-      const isTime = was.isDue ? now - was.since >= SETTLE_MS && now - was.at >= LOOK_GAP_MS : x.since !== null && now - was.at >= beatMs(now - x.since, atWork)
+      // with nothing heard of it since, a look can wait; one that failed is asked for again later and later
+      const isQuiet = heardAt(x.kind === 'agent' ? x.id : '') <= was.at
+      const later = 2 ** Math.min(5, was.fails)
+      const isTime = was.isDue ? now - was.since >= SETTLE_MS && now - was.at >= LOOK_GAP_MS * factor * later : x.since !== null && now - was.at >= beatMs(now - x.since, atWork) * factor * later * (isQuiet ? QUIET : 1)
       if (isTime && was.count < LOOKS_MAX) due.push([p, x])
     }
   }
   for (const name of looks.keys()) if (!seen.has(name)) looks.delete(name)
   if (due.length === 0 || openLooks.size >= LOOKS_OPEN) return
   const surfaces = await Promise.resolve().then(() => $.session.surfaces()).catch(() => [])
+  const profiles = await Promise.all(surfaces.map(x => profileOf($, x)))
+  // asked once there is someone to see it, so nothing is counted as asked before
+  if (!profiles.some(x => x.bars)) return
   for (const [p, x] of due) {
     if (openLooks.size >= LOOKS_OPEN) return
     const name = JSON.stringify([p.id, x.kind, x.id])
@@ -2535,18 +2593,43 @@ async function syncScout($: EngineInterface, now: number) {
     if (!was || !look) continue
     // counted whatever comes back, so a failing service is asked no more often than a working one
     looks.set(name, { ...was, at: now, count: was.count + 1, isDue: false })
-    if (surfaces.length === 0) continue
     openLooks.add(name)
     void takeLook($, p.id, p.startedAt, look)
-      .catch(() => {})
-      .finally(() => openLooks.delete(name))
+      .catch(() => false)
+      .then(isGood => {
+        failsInRow = isGood ? 0 : failsInRow + 1
+        if (failsInRow >= FAILS_MAX) {
+          failsInRow = 0
+          restsUntil = now + REST_MS
+        }
+        const held = looks.get(name)
+        // one that failed is owed still, or an item asked for once would never have its answer
+        if (held) looks.set(name, isGood ? { ...held, fails: 0 } : { ...held, fails: held.fails + 1, isDue: true })
+        openLooks.delete(name)
+      })
   }
 }
-async function takeLook($: EngineInterface, id: string, startedAt: number, look: ScoutLook) {
-  const r = await $.model.complete({ model: 'haiku', system: look.system, prompt: look.prompt, maxTokens: look.kind === 'job' ? 1000 : 300, timeoutMs: 25_000 })
+// whether an answer came that could be read
+async function takeLook($: EngineInterface, id: string, startedAt: number, look: ScoutLook): Promise<boolean> {
+  const t = tuned()
+  const { model } = t.duties.looks
+  const r = await $.model.complete({
+    model: model === 'session' && sessionModel !== '' ? sessionModel : model === 'session' ? 'haiku' : model,
+    system: look.system,
+    prompt: look.prompt,
+    schema: SCHEMAS[look.kind],
+    maxTokens: look.kind === 'job' ? 1500 : 400,
+    timeoutMs: 25_000,
+    ...effortOf(t, 'looks'),
+  })
   const said = r.isAnswered ? readReply(r.text, look) : null
-  if (!said) return
-  await update($, plans, list => list.map(p => (p.id === id && p.startedAt === startedAt ? withSaid(p, look, said) : p)))
+  if (!said) {
+    $.ui.log(`mels-better-claude: a look at the ${look.kind} gave nothing (${r.isAnswered ? 'not readable' : r.reason})`, { to: 'debug' })
+    return false
+  }
+  // turned off while it was out
+  if (isGuessing) await update($, plans, list => list.map(p => (p.id === id && p.startedAt === startedAt ? withSaid(p, look, said) : p)))
+  return true
 }
 
 // what finished here teaches the next estimates (history.ts): read at the start, written as a job or an agent ends. The store
@@ -2554,6 +2637,7 @@ async function takeLook($: EngineInterface, id: string, startedAt: number, look:
 const PAST = 'past'
 const learned = new Set<string>()
 async function syncPast($: EngineInterface, list: readonly Plan[]) {
+  if (!tuned().flags.learn) return
   const all = list.map(learnt)
   const fresh = (items: Past[]) => items.filter(p => !learned.has(`${p.i} ${p.t}`)).map(p => ({ ...p, t: masked(p.t).slice(0, TEXT_MAX) }))
   const jobs = fresh(all.flatMap(x => x.jobs))
@@ -2567,6 +2651,16 @@ async function syncPast($: EngineInterface, list: readonly Plan[]) {
   await Promise.resolve()
     .then(() => $.store.set(PAST, next))
     .catch(() => {})
+}
+
+// the settings window's Forget: what was learnt of past jobs and agents goes, here and in the store
+async function forgetPast($: EngineInterface) {
+  setKnown(asKnown(null))
+  await Promise.resolve()
+    .then(() => $.store.delete(PAST))
+    .catch(() => {})
+  await holdChoices($)
+  $.ui.toast('The times of past jobs and agents are forgotten')
 }
 
 // folds a bar's agent strips away or shows them again; the bar itself stays, its pill naming only the stage and step
@@ -2617,8 +2711,8 @@ let isVoiceShown = false
 let voiceCheckedAt = 0
 let minAnswerChars = 80
 let isSuggestingSkills = true
-// the main thread's last tool call this turn, and a count of turn starts (a fork that outlives its turn is dropped)
-let lastMainTool = ''
+// whether the main thread's last tool call this turn left the floor to the person, and a count of turn starts (a fork that outlives its turn is dropped)
+let isHandedOver = false
 let turnSeq = 0
 // whether the main turn now running (or the next one) was started by the person; true until a submit says otherwise
 let submitByPerson = true
@@ -2809,6 +2903,8 @@ type SettingRow = {
   cells?: SegCell[]
   isLive?: boolean
   extra?: number
+  // a control too wide to stand beside its title: it goes under the words
+  isWide?: boolean
 }
 // a segmented control's cell: its key, its label, whether it is the picked one, what a press does
 type SegCell = { key: string; label: string; isPicked: boolean; pick: () => Promise<unknown> }
@@ -2834,8 +2930,8 @@ const SWITCH_W = 36
 const SWITCH_H = 20
 const SWITCH_LABEL = FIGURE_SPACE.repeat(4)
 const SWITCH_BOX = Math.max(SWITCH_W, buttonW(SWITCH_LABEL))
-const switchSvg = (isOn: boolean) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" width="${SWITCH_BOX}" height="${SWITCH_H}" viewBox="0 0 ${SWITCH_BOX} ${SWITCH_H}"><style>.sw{fill:${isOn ? '#2C84DB' : '#5B5A55'}}` +
+const switchSvg = (isOn: boolean, isLive = true) =>
+  `<svg xmlns="http://www.w3.org/2000/svg"${isLive ? '' : ' opacity=".5"'} width="${SWITCH_BOX}" height="${SWITCH_H}" viewBox="0 0 ${SWITCH_BOX} ${SWITCH_H}"><style>.sw{fill:${isOn ? '#2C84DB' : '#5B5A55'}}` +
   `@media (prefers-color-scheme:light){.sw{fill:${isOn ? '#2C84DB' : '#C8C6BD'}}}</style>` +
   `<rect class="sw" x="${SWITCH_BOX - SWITCH_W}" width="${SWITCH_W}" height="${SWITCH_H}" rx="${SWITCH_H / 2}"/>` +
   `<circle cx="${SWITCH_BOX - (isOn ? SWITCH_H / 2 : SWITCH_W - SWITCH_H / 2)}" cy="${SWITCH_H / 2}" r="${SWITCH_H / 2 - 2}" fill="#FFFFFF"/></svg>`
@@ -2942,6 +3038,10 @@ async function holdChoices($: EngineInterface) {
 // the Next steps setting: kept in the store as the other choices are
 async function setNextSteps($: EngineInterface, mode: NextMode) {
   nextStepsMode = mode
+  if (mode === 'off') {
+    resetFork()
+    await update($, nextSteps, () => null)
+  }
   await holdChoices($)
   await Promise.resolve()
     .then(() => $.store.set(NEXT_STEPS, mode))
@@ -2956,12 +3056,21 @@ async function setChoice($: EngineInterface, key: typeof AUTOCLOSE | typeof SOUN
   else if (key === SOUNDS) isSoundOn = isOn
   else if (key === CONTEXT_SHOWN) isContextShown = isOn
   else isSpeedShown = isOn
+  if (key === TIME_GUESS && !isOn) {
+    looks.clear()
+    await update($, plans, list => list.map(withoutSaid))
+  }
   // drawn first, kept after: the store writes a file
   await holdChoices($)
   await Promise.resolve()
     .then(() => $.store.set(key, isOn))
     .catch(() => {})
 }
+
+// motion of the backdrop, and what the picture in use would do with it
+const MOTION_SAYS = { interactive: 'moves and answers the pointer', animated: 'moves', still: 'has no motion' }
+const motionRow = ($: EngineInterface, name: BackdropName): SettingRow =>
+  flagRow($, 'motion', 'Animated and interactive', `${name === 'off' ? 'Lets a backdrop move and, where it can, answer the pointer' : `${backdropTitle(name)} ${MOTION_SAYS[motionOf(name)]}`}. Uses the graphics card; still under Reduce Motion`, name === 'off' || motionOf(name) !== 'still')
 
 // the rows of a Display tab: what the terminal, or the apps, show. English, as the words table has no terms for them
 function displaySections($: EngineInterface, key: 'terminal' | 'app', p: ViewProfile, backdrop: BackdropName, hasSudo: boolean): { head: string; rows: SettingRow[] }[] {
@@ -3013,11 +3122,43 @@ function displaySections($: EngineInterface, key: 'terminal' | 'app', p: ViewPro
               {
                 key: 'app-backdrop',
                 title: 'Backdrop',
-                about: 'A still picture behind the window. Press to choose',
+                about: 'A picture behind the window. Press to choose',
                 cells: [{ key: 'app-backdrop-open', label: backdropTitle(backdrop), isPicked: true, pick: () => update($, settingsTab, () => 'backdrop' as const) }],
                 extra: 1.15,
               },
+              motionRow($, backdrop),
             ]),
+      ],
+    },
+  ]
+}
+
+// Intelligent UI's own settings, in the Terminal tab (pictures.ts)
+async function pictureSections($: EngineInterface): Promise<{ head: string; rows: SettingRow[] }[]> {
+  const head = 'Answers as pictures (Intelligent UI by razorback16)'
+  const p = await readPictures($)
+  if (!p) return [{ head, rows: [{ key: 'iui-none', title: 'Not installed', about: 'It comes with this mod. If it is missing: /plugin install cc-intelligent-ui@mel-mods, then /reload-plugins' }] }]
+  const set = (args: string, change: Partial<Pictures>) => setPictures($, args, change, () => holdChoices($))
+  const pick = (key: 'theme' | 'size' | 'width' | 'height' | 'editor', title: string, about: string, list: readonly string[], label: (v: string) => string = capital) => {
+    const held = String(p[key])
+    // one set by hand that the window has no cell for gets its own
+    return pickRow(`iui-${key}`, title, about, list.includes(held) ? list : [...list, held], held, label, v => set(`${key} ${v}`, { [key]: key === 'size' ? Number(v) : v }), { isLive: p.isOn, isWide: true })
+  }
+  const flag = (key: 'grid' | 'select' | 'updates', title: string, about: string): SettingRow => ({ key: `iui-${key}`, title, about, isOn: p[key], isLive: p.isOn, press: () => set(`${key} ${p[key] ? 'off' : 'on'}`, { [key]: !p[key] }) })
+  return [
+    {
+      head,
+      rows: [
+        { key: 'iui-on', title: 'Pictures', about: 'Needs Typst and a terminal such as kitty, Ghostty or iTerm2; Windows Terminal shows the usual text. A change waits until Claude is idle', isOn: p.isOn, press: () => set(p.isOn ? 'off' : 'on', { isOn: !p.isOn }) },
+        pick('theme', 'Theme', 'The colours of the pictures', ['claude-code', 'vscode-modern', 'vscode'], v => v),
+        pick('size', 'Text size', "Against the terminal's own", ['80', '90', '100', '110', '125', '150'], v => `${v}%`),
+        pick('width', 'Width', 'The most columns a picture takes', ['80', '120', '160', 'full']),
+        pick('height', 'Height', 'The most rows an image or a drawing takes', ['12', '24', 'half', 'full']),
+        pick('editor', 'Editor', 'What a click on a file path opens', ['auto', 'default', 'code', 'cursor', 'zed']),
+        flag('grid', 'Row grid', 'Each line of text on whole terminal rows'),
+        flag('select', 'Picture select', 'Drag over a picture to copy its text'),
+        flag('updates', 'Update check', 'It looks for its own new version once a day'),
+        { key: 'iui-details', title: 'Details', about: 'Why pictures show here or not, as an answer in the chat', cells: [{ key: 'iui-details-show', label: 'Show', isPicked: false, pick: () => set('details', {}) }], extra: 1.15 },
       ],
     },
   ]
@@ -3035,10 +3176,10 @@ function backdropSections($: EngineInterface, current: BackdropName): { head: st
   const made = (window: 'dark' | 'light') =>
     BACKDROP_NAMES.flatMap(name => {
       const picture = backdropNamed(name)
-      return picture?.window === window ? [row(name, picture.title, picture.about)] : []
+      return picture?.window === window ? [row(name, picture.title, `${picture.about}. ${capital(motionOf(name))}`)] : []
     })
   return [
-    { head: 'Backdrop', rows: [row('off', 'Off', "The app's own look")] },
+    { head: 'Backdrop', rows: [row('off', 'Off', "The app's own look"), motionRow($, current)] },
     { head: 'Dark pictures', rows: made('dark') },
     { head: 'Light pictures: the app turns light with them', rows: made('light') },
   ]
@@ -3080,10 +3221,55 @@ async function claudeSections($: EngineInterface): Promise<{ head: string; rows:
   return [{ head: 'Claude Code, on every screen of this computer', rows }]
 }
 
-const TABS: [SettingsTab, string][] = [['progress', 'Progress'], ['terminal', 'Terminal'], ['app', 'Desktop'], ['claude', 'Claude Code']]
+// the finer choices (tuning.ts). English, as the words table has no terms for them
+async function setFlag($: EngineInterface, flag: Flag, isOn: boolean) {
+  await setTuning($, { flags: { [flag]: isOn } })
+  // set anew, so an app that keeps the picture it was given draws it the other way
+  if (flag === 'motion') await showBackdrop($).catch(() => {})
+  // what those looks said would stand still from here on
+  if (!isOn && flag === 'stepLooks') await update($, plans, list => list.map(p => (p.scout ? { ...p, scout: { ...p.scout, left: {} } } : p)))
+  if (!isOn && flag === 'agentLooks') await update($, plans, list => list.map(p => (p.agents ? { ...withoutSaid(p), ...(p.scout ? { scout: p.scout } : {}) } : p)))
+}
+const flagRow = ($: EngineInterface, flag: Flag, title: string, about: string, isLive = true): SettingRow => ({ key: `flag-${flag}`, title, about, isOn: tuned().flags[flag], isLive, press: () => setFlag($, flag, !tuned().flags[flag]) })
+const pickRow = <T extends string | number>(key: string, title: string, about: string, list: readonly T[], held: T, label: (v: T) => string, pick: (v: T) => Promise<unknown>, more: Partial<SettingRow> = {}): SettingRow => ({ key, title, about, cells: list.map(v => ({ key: `${key}-${v}`, label: label(v), isPicked: v === held, pick: () => pick(v) })), extra: 1.15, ...more })
+const capital = (v: string) => v.charAt(0).toUpperCase() + v.slice(1)
+const EFFORT_NAME: Record<string, string> = { auto: 'Auto', xhigh: 'X-high' }
+
+const DUTY_HEAD: Record<Duty, [string, string]> = {
+  looks: ['Bar titles and time estimates', 'Many small requests with titles and times, never the conversation. Haiku at low effort is meant for this'],
+  next: ['Next steps', 'Session reads the conversation from the prompt cache. Another model gets the latest of it as text'],
+  know: ['You should know', 'The second look at a long task, and its Learn more'],
+  chat: ['Side chat', 'Answers in the side pane'],
+  agent: ['Agents from Next steps', 'The agent that Give to an agent starts. It takes a model alone'],
+}
+// the model and the effort of every request the mod makes
+function modelSections($: EngineInterface): { head: string; rows: SettingRow[] }[] {
+  const t = tuned()
+  const isLive: Record<Duty, boolean> = { looks: isGuessing, next: nextStepsMode !== 'off', know: isKnowOn, chat: t.flags.sideChat, agent: nextStepsMode !== 'off' && t.flags.nextActions }
+  return DUTIES.map(duty => {
+    const [head, about] = DUTY_HEAD[duty]
+    const held = t.duties[duty]
+    return {
+      head,
+      rows: [
+        pickRow(`model-${duty}`, 'Model', about, MODELS, held.model, capital, model => setTuning($, { duties: { [duty]: { model } } }), { isWide: true, isLive: isLive[duty] }),
+        ...(duty === 'agent' ? [] : [pickRow(`effort-${duty}`, 'Effort', duty === 'looks' ? 'Auto leaves it to the model' : "Auto keeps the session's level. On some models another one makes the first request read the conversation anew", EFFORTS, held.effort, v => EFFORT_NAME[v] ?? capital(v), effort => setTuning($, { duties: { [duty]: { effort } } }), { isWide: true, isLive: isLive[duty] })]),
+        ...(duty === 'looks'
+          ? [
+              pickRow('pace', 'How often', 'Calm asks half as often, Often about twice as often', PACES, t.pace, capital, pace => setTuning($, { pace }), { isLive: isGuessing }),
+              flagRow($, 'stepLooks', 'A look for each step', 'A second opinion on every open step, at about twice the requests. Off, one request judges the whole list', isGuessing),
+              flagRow($, 'agentLooks', 'A look for each agent', 'Titles and times of the agents. Off, none of their prompts or messages is sent', isGuessing),
+            ]
+          : []),
+      ],
+    }
+  })
+}
+
+const TABS: [SettingsTab, string][] = [['progress', 'Progress'], ['models', 'Models'], ['terminal', 'Terminal'], ['app', 'Desktop'], ['claude', 'Claude Code']]
 // what the four take on a terminal, brackets and all, and the words of a pane without that room
 const TAB_CELLS = TABS.reduce((n, [, label]) => n + label.length + 4, 0)
-const SHORT_TABS: Record<string, string> = { progress: 'Bars', terminal: 'CLI', app: 'App', claude: 'Claude' }
+const SHORT_TABS: Record<string, string> = { progress: 'Bars', models: 'AI', terminal: 'CLI', app: 'App', claude: 'Claude' }
 
 // written to the settings as /config writes it; the mod then reloads with the new options, and the window stays open.
 // A press while a set is on its way is dropped: the old window still shows the old value, and the engine takes the
@@ -3233,33 +3419,61 @@ async function restorePlans($: EngineInterface, id: string) {
   lastSaved = ''
 }
 
-// the card as the band draws it: a press drafts the suggestion (and puts the card away), the dismiss only puts it away
-function cardFor($: EngineInterface, e: Parameters<EngineInterface['ui']['resolve']>[0], items: Suggestion[]) {
-  const away = () => update($, nextSteps, () => null)
-  return renderCard($, e, items, Math.max(1, ('props' in e ? (e.props as { bodyColumns?: number }).bodyColumns : 0) || 100), text => void draftSuggestion($, text).then(done => (done ? away() : undefined)), () => void away())
+// the card as the band draws it, and what its buttons change
+function cardFor($: EngineInterface, e: Parameters<EngineInterface['ui']['resolve']>[0], card: NonNullable<Awaited<ReturnType<typeof readCard>>>) {
+  const columns = Math.max(1, ('props' in e ? (e.props as { bodyColumns?: number }).bodyColumns : 0) || 100)
+  return renderCard($, e, card, columns, {
+    away: () => update($, nextSteps, () => null),
+    drop: text => update($, nextSteps, held => {
+      const items = held?.items.filter(x => x.text !== text) ?? []
+      return held && items.length > 0 ? { ...held, items, open: undefined } : null
+    }),
+    toggle: text => update($, nextSteps, held => (held ? { ...held, open: held.open === text ? undefined : text } : held)),
+    more: () => otherIdeas($),
+  })
+}
+const readCard = ($: EngineInterface) => read($, nextSteps)
+
+// the answer the card is about, and what was offered for it so far: Other ideas asks again without them
+let lastAnswer = ''
+let offered: string[] = []
+async function otherIdeas($: EngineInterface) {
+  const held = await read($, nextSteps)
+  if (!held || held.isBusy) return
+  const seq = turnSeq
+  await update($, nextSteps, x => (x ? { ...x, isBusy: true } : x))
+  const items = await fetchSuggestions($, { answer: lastAnswer, isHandedOver: false, mode: nextStepsMode, minChars: 0, withSkills: isSuggestingSkills, avoid: offered })
+  if (seq !== turnSeq) return
+  offered = [...offered, ...items.map(x => x.text)]
+  // put away meanwhile stays away
+  await update($, nextSteps, x => (x ? { ...x, items: items.length > 0 ? items : x.items, isBusy: false, open: undefined } : x))
+  if (items.length === 0) $.ui.toast('No other ideas for now')
 }
 
 // the per-turn state of next steps starts over with the session; turnSeq moves on so a fork still out is dropped
 function resetNext() {
-  lastMainTool = ''
+  isHandedOver = false
   submitByPerson = true
   turnByPerson = true
   turnSeq++
   resetFork()
+  resetSide()
   resetKnow()
   clearNotes()
 }
 
 // one fork for a turn that ended on the main thread, kept off the turn's own end: nothing here waits for it
-// seq, lastTool and session are read in the hook at the turn's end, not here a moment later
-async function suggestNext($: EngineInterface, answer: string, turnId: string, seq: number, lastTool: string, session: string) {
-  const items = await fetchSuggestions($, { answer, lastTool, mode: nextStepsMode, minChars: minAnswerChars, withSkills: isSuggestingSkills })
+// seq, wasHandedOver and session are read in the hook at the turn's end, not here a moment later
+async function suggestNext($: EngineInterface, answer: string, turnId: string, seq: number, wasHandedOver: boolean, session: string) {
+  const items = await fetchSuggestions($, { answer, isHandedOver: wasHandedOver, mode: nextStepsMode, minChars: minAnswerChars, withSkills: isSuggestingSkills })
   // the person already began another turn: the suggestions are for one that is over
-  if (items.length === 0 || seq !== turnSeq) return
+  if (items.length === 0 || seq !== turnSeq || nextStepsMode === 'off') return
   // a /clear or a session switch meanwhile: these suggestions belong to the old session
   if ((await $.session.id().catch(() => '')) !== session) return
+  lastAnswer = answer
+  offered = items.map(x => x.text)
   await update($, nextSteps, () => ({ items, turnId }))
-  await $.prompt.suggest({ text: items[0]!.text }).catch(() => {})
+  if (tuned().flags.nextGhost) await $.prompt.suggest({ text: items[0]!.text }).catch(() => {})
 }
 
 export const register: Register = (on, options) => {
@@ -3276,9 +3490,11 @@ export const register: Register = (on, options) => {
     // or drop a fork under way
     if (!e.agentId) {
       isTurnLive = true
-      lastMainTool = ''
+      isHandedOver = false
       startNotes()
       turnSeq++
+      // a fork still out is for the turn before: it must not keep this one from its card
+      resetFork()
       turnByPerson = submitByPerson
       // a new turn hides the card
       if ((await read($, nextSteps)) !== null) await update($, nextSteps, () => null)
@@ -3323,7 +3539,7 @@ export const register: Register = (on, options) => {
   // annotated: the mod costs the model no tokens
   on('tool.call', async ($, e, next) => {
     if (!e.agentId) {
-      lastMainTool = e.tool
+      isHandedOver = handsOver(e.tool, e as Record<string, unknown>)
       // a reload of the mod in the middle of a turn hears no turn.start
       isTurnLive = true
       if (e.tool !== UPDATE_PLAN_TOOL && e.tool !== WRAP_UP_TOOL) noteCall('', e.tool, e as Record<string, unknown>, await $.clock.now())
@@ -3356,7 +3572,7 @@ export const register: Register = (on, options) => {
   // an open bar at the end of a turn: a question to the user marks it waiting on its own; a turn is never sent back
   on('classic.Stop', async ($, e, next) => {
     const result = await next(e)
-    if (e.stop_hook_active || result.block) return result
+    if (e.stop_hook_active || result.block || !tuned().flags.askAmber) return result
     const open = (await read($, plans)).filter(p => isOpenPlan(p))
     if (open.length === 0) return result
     // ？ and ؟ are the full-width (zh, ja) and Arabic marks; bold, code, a bracket or a quote may close the question
@@ -3390,7 +3606,12 @@ export const register: Register = (on, options) => {
     // the window's choices before anything else: a reload starts from the defaults, and the footer and the window may
     // be drawn with them meanwhile. The session's own first (an option set in the window reloads the mod), else the store's
     resetNext()
+    // a copy that was mel-progress before brings its choices and what it learnt along
+    if (await moveIn($).catch(() => false)) forgetStored()
     await loadView($).catch(() => {})
+    await loadTuning($).catch(() => {})
+    await settleSide($).catch(() => {})
+    if ((await read($, nextSteps))?.isBusy) await update($, nextSteps, x => (x ? { ...x, isBusy: false } : x))
     await showBackdrop($).catch((err: unknown) => $.ui.log(`mels-better-claude: ${String(err)}`, { to: 'debug' }))
     const held = await read($, prefs)
     isAutoClose = held ? held.autoclose : (await fromStore($, AUTOCLOSE)) !== false
@@ -3470,8 +3691,9 @@ export const register: Register = (on, options) => {
     await $.command.register({ name: 'progress-clear', description: 'Remove all progress bars' })
     await $.command.register({ name: 'progress-agents', description: 'Fold or show the agent strips under the bars' })
     await $.command.register({ name: 'progress-autoclose', description: 'Turn on or off finished bars leaving on their own' })
-    await $.command.register({ name: 'progress-settings', description: 'Open the display and progress settings', argumentHint: '[progress|terminal|desktop|claude|backdrop]' })
+    await $.command.register({ name: 'progress-settings', description: 'Open the display and progress settings', argumentHint: '[progress|models|terminal|desktop|claude|backdrop]' })
     // /agents is Claude Code's own: ours carry the mel- prefix
+    await $.command.register({ name: 'side', description: 'Ask about this conversation in a side pane, apart from it', argumentHint: '[question]', immediate: true })
     await $.command.register({ name: 'mel-agents', description: 'List the agents, numbered' })
     await $.command.register({ name: 'mel-agent', description: 'Open the side pane of an agent: /mel-agent <n>', argumentHint: '<n>' })
 
@@ -3486,7 +3708,8 @@ export const register: Register = (on, options) => {
       if (e.sessionId === shownSession) {
         const list = savedForm(await read($, plans))
         const text = JSON.stringify(list)
-        if (text !== lastSaved) await savePlans($, list, text, true)
+        // even unchanged: other sessions may have trimmed this one's bars since (KEEP_SESSIONS)
+        if (list.length > 0 || text !== lastSaved) await savePlans($, list, text, true)
       }
     } finally {
       // even when the bound cut the save short: the timer must keep off the wiped state, and the host wipes the
@@ -3602,8 +3825,17 @@ export const register: Register = (on, options) => {
   on('command.run', { command: 'mel-agents' }, async $ => ({ text: await agentsText($, await read($, plans)) }))
   on('command.run', { command: 'mel-agent' }, async ($, e) => ({ text: await agentCommand($, await read($, plans), e.args) }))
 
+  on('command.run', { command: 'side' }, async ($, e) => {
+    if (!tuned().flags.sideChat) return { text: 'The side chat is off. Turn it on in /progress-settings.' }
+    // the answer is written in the pane: the command does not wait for it
+    await openSide($)
+    if (e.args.trim() !== '') $.clock.after(1, () => openSide($, e.args).catch(() => {}))
+    return { text: 'Side chat is open.' }
+  })
+  on('ui.render', { component: 'Pane', requestId: SIDE_PANE }, ($, e) => renderSide($, e))
+
   // the agent's pane: follows its record while it works and after it ends
-  on('ui.render', { component: 'Pane', requestId: AGENT_PANE }, async ($, e) => renderAgentPane($, e, await read($, plans)))
+  on('ui.render', { component: 'Pane', requestId: AGENT_PANE }, async ($, e) => renderAgentPane($, e, await read($, plans), await paneShade($, e.surface)))
 
   on('ui.render', { component: 'Pane', requestId: KNOW_PANE }, ($, e) => renderKnowPane($, e))
 
@@ -3632,7 +3864,7 @@ export const register: Register = (on, options) => {
       const list = await Promise.resolve().then(() => $.agent.list()).catch(() => null)
       if (list) rows = ctxAgentRows(list)
     }
-    return renderContextPane($, e, await read($, context), rows)
+    return renderContextPane($, e, await read($, context), rows, await paneShade($, e.surface))
   })
   on('ui.close', async ($, e, next) => {
     if (e.id === CONTEXT_PANE) isCtxPaneOpen = false
@@ -3645,8 +3877,8 @@ export const register: Register = (on, options) => {
     await read($, prefs)
     const reading = await read($, context)
     const profile = await profileOf($, e.surface)
-    // the desktop draws it on the hint line (below): its spot for this row is narrow and cuts what does not fit
-    const root = profile.sudo && e.surface !== 'desktop' ? sudoFigure(await readSudo($)) : null
+    // first in the row, so on the desktop it stands left of the context figure
+    const root = profile.sudo ? sudoFigure(await readSudo($)) : null
     const { Box, Button, Text } = $.ui.resolve(e)
     // other mods add their labels to modes beneath us; keep them
     const below = await next(e)
@@ -3672,23 +3904,6 @@ export const register: Register = (on, options) => {
     )
   })
 
-  // the desktop's sudo figure: on the hint line under the message box, after what the app writes there
-  on('ui.render', { component: 'PromptHint' }, async ($, e, next) => {
-    if (e.surface !== 'desktop') return next(e)
-    const root = (await profileOf($, e.surface)).sudo ? sudoFigure(await readSudo($)) : null
-    if (!root) return next(e)
-    const { Box, Text } = $.ui.resolve(e)
-    const below = await next(e)
-    return (
-      <Box flexDirection="row" alignItems="center" gap={1}>
-        {below}
-        <Text key="sudo" color={root.color} dimColor={root.color === undefined}>
-          {root.text}
-        </Text>
-      </Box>
-    )
-  })
-
   // the settings window, laid out as Claude Desktop's own settings: two sections of rows, each a title and a line on
   // what it does with its control at the right, in the person's language (words). The desktop builds the window anew at
   // every redraw (the footer's figure, once a second while a response streams), which an open list or a half-typed
@@ -3696,9 +3911,11 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'Pane', requestId: SETTINGS }, async ($, e) => {
     // the screen's profile may hide the speed figure whatever its own switch says
     const isSpeedDrawn = (await profileOf($, e.surface)).speed
-    const s = await read($, speed)
     await read($, prefs)
+    const t0 = await readTuning($)
     const tab = await read($, settingsTab)
+    // the figure is on the first tab alone; the others need no redraw for it
+    const s = tab === 'progress' ? await read($, speed) : { rate: null, isLive: false }
     const t = $.ui.resolve(e)
     const { Box, Button, Text } = t
     // the terminal's table carries an Svg too and draws it as nothing: the surface decides, not the table
@@ -3731,6 +3948,11 @@ export const register: Register = (on, options) => {
           { key: TIME_GUESS, title: 'Haiku titles and time estimates', about: 'Each step and each agent has a small Haiku of its own that looks at it now and then (every 45 s to 3 min), apart from your conversation; off, the bars keep their own names and usual times', isOn: isGuessing, press: () => setChoice($, TIME_GUESS, !isGuessing) },
           ...(e.surface === 'desktop' ? [{ key: SHOULD_KNOW, title: 'You should know', about: 'On long tasks, a second look at the conversation flags what you might miss; it counts toward your usage', isOn: isKnowOn, press: () => setChoice($, SHOULD_KNOW, !isKnowOn) }] : []),
           { key: PROMPT_BUTTONS, title: w.pb, about: w.pbd, isOn: isPromptButtonsOn, press: () => setChoice($, PROMPT_BUTTONS, !isPromptButtonsOn) },
+          ...(isVoiceShown ? [flagRow($, 'voice', 'Voice button', 'Beside the send button', isPromptButtonsOn)] : []),
+          flagRow($, 'modelColors', 'Model colours', 'Bars and rows wear the colour of their model. Off, all wear one'),
+          flagRow($, 'stepLine', 'Step at work', 'A line under the bar for what is worked on now'),
+          flagRow($, 'agentsBar', 'Agents bar', 'A bar of their own for agents that work outside a task list'),
+          pickRow('rows', 'Agent rows', 'The most under one bar; the rest fold into one line', ROW_COUNTS, t0.rowCount, String, rowCount => setTuning($, { rowCount })),
         ],
       },
       {
@@ -3739,13 +3961,27 @@ export const register: Register = (on, options) => {
           { key: AUTOCLOSE, title: w.ac, about: w.acd, isOn: isAutoClose, press: () => setChoice($, AUTOCLOSE, !isAutoClose) },
           { key: 'stays', title: w.st, about: w.std, cells: stayCells, isLive: isAutoClose },
           { key: 'sounds', title: w.sn, about: w.snd, isOn: isSoundOn, press: () => setChoice($, SOUNDS, !isSoundOn) },
+          flagRow($, 'chimeAsk', 'Chime on a question', 'When Claude waits for you', isSoundOn),
+          flagRow($, 'chimeDone', 'Chime on the finish', 'When a bar is done', isSoundOn),
+          flagRow($, 'askAmber', 'Amber on a question', 'A bar turns amber when an answer ends on a question'),
+          flagRow($, 'learn', 'Learn from past work', 'Keeps how long jobs and agents took on this computer, for better estimates'),
+          { key: 'forget', title: 'What was learnt', about: `${getKnown().jobs.length} jobs and ${getKnown().agents.length} agents`, cells: [{ key: 'forget-now', label: 'Forget', isPicked: false, pick: () => forgetPast($) }], extra: 1.15 },
+        ],
+      },
+      {
+        head: 'Suggestions and questions',
+        rows: [
           { key: NEXT_STEPS, title: w.ns, about: w.nsd, cells: nextCells, extra: 1.15 },
+          pickRow('count', 'How many', 'The most suggestions on the card', COUNTS, t0.nextCount, String, nextCount => setTuning($, { nextCount }), { isLive: isNextLive }),
+          flagRow($, 'nextActions', 'Buttons on the card', 'Send, Side chat, Add to box, Give to an agent, Copy, Remove, Other ideas', isNextLive),
+          flagRow($, 'nextGhost', 'First one in the box', 'The first suggestion also stands dim in the message box', isNextLive),
+          flagRow($, 'sideChat', 'Side chat', 'Ask about the conversation in a side pane, apart from it: /side'),
           { key: 'chars', title: 'Shortest answer', about: 'Characters an answer needs to get next steps', cells: charCells, isLive: isNextLive },
           { key: 'skills', title: 'Suggest commands', about: 'A next step may be a slash command', isOn: isSuggestingSkills, press: () => setOption($, 'suggestSkills', !isSuggestingSkills) },
         ],
       },
     ]
-    const sections = tab === 'progress' ? progressSections() : tab === 'claude' ? await claudeSections($) : tab === 'backdrop' ? backdropSections($, await backdropOf($)) : displaySections($, tab, await profileOf($, tab === 'terminal' ? 'terminal' : 'desktop'), await backdropOf($), (await readSudo($)) !== null)
+    const sections = tab === 'progress' ? progressSections() : tab === 'models' ? modelSections($) : tab === 'claude' ? await claudeSections($) : tab === 'backdrop' ? backdropSections($, await backdropOf($)) : displaySections($, tab, await profileOf($, tab === 'terminal' ? 'terminal' : 'desktop'), await backdropOf($), (await readSudo($)) !== null).concat(tab === 'terminal' ? await pictureSections($) : [])
     const rows = sections.flatMap(sec => sec.rows)
     // the cell a label needs on the desktop, the same for all of a control so the track is even: the widest of their Buttons
     // `extra` widens the cells of a control of words (Next steps): the measure runs short of a wide word in some languages
@@ -3759,7 +3995,7 @@ export const register: Register = (on, options) => {
     // A switch is [ ━━● On ], a seconds cell [ 30 s ]
     const controlCells = Math.max(
       wordCells + 8,
-      ...rows.map(x => (x.cells ?? []).reduce((n, c) => n + columnsOf(c.label) + 4, 0)),
+      ...rows.map(x => (x.isWide ? 0 : (x.cells ?? []).reduce((n, c) => n + columnsOf(c.label) + 4, 0))),
     )
     const isNarrow = e.props.bodyColumns < titleCells + 1 + 16 + 1 + controlCells
     // the seconds: on the desktop one track cut into cells, the picked one raised; on the terminal [ 10 s ][ 30 s ]..., the
@@ -3767,6 +4003,11 @@ export const register: Register = (on, options) => {
     // draws a dim Button grey whatever its variant, so there the picked one stays lit, or the pick would not show
     const segment = (cells: SegCell[], isLive: boolean, id: string, title: string, extra = 1) => {
       const segW = segWOf(cells, extra)
+      // a terminal pane too narrow for the cells in a row: the picked one alone, and a press goes on to the next
+      const at = cells.findIndex(c => c.isPicked)
+      const now = cells[at]
+      if (!Svg && id !== 'tabs' && now && cells.length > 1 && cells.reduce((n, c) => n + columnsOf(c.label) + 4, 0) > e.props.bodyColumns)
+        return <Button key={`${id}-next`} variant="primary" label={`${now.label} ›`} onPress={() => cells[(at + 1) % cells.length]?.pick()} />
       return (
         <Box key={id} flexDirection="row" flexShrink={0}>
           {cells.map((c, i) => {
@@ -3795,7 +4036,7 @@ export const register: Register = (on, options) => {
       if (Svg)
         return (
           <Box key={`switch-${r.key}`} flexShrink={0} justifyContent="center" alignItems="center">
-            <Svg source={switchSvg(r.isOn)} alt={`${r.title}: ${stateWord(r.isOn)}`} width={SWITCH_BOX} height={SWITCH_H} />
+            <Svg source={switchSvg(r.isOn, r.isLive !== false)} alt={`${r.title}: ${stateWord(r.isOn)}`} width={SWITCH_BOX} height={SWITCH_H} />
             <Box position="absolute" top={0} left={0} right={0} bottom={0} justifyContent="flex-end" alignItems="center">
               <Button key={r.key} plain hover={NO_PLATE} label={SWITCH_LABEL} onPress={press} />
             </Box>
@@ -3805,7 +4046,7 @@ export const register: Register = (on, options) => {
       // Auto-close, whose press reloads nothing
       return (
         <Button key={r.key} {...(e.surface === 'terminal' && r.key === AUTOCLOSE ? { autoFocus: true as const } : {})} onPress={press}>
-          <Text color={r.isOn ? 'suggestion' : undefined} dimColor={!r.isOn}>
+          <Text color={r.isOn && r.isLive !== false ? 'suggestion' : undefined} dimColor={!r.isOn || r.isLive === false}>
             {r.isOn ? '━━●' : '●━━'}
           </Text>
           {` ${stateWord(r.isOn)}${' '.repeat(wordCells - columnsOf(stateWord(r.isOn)))}`}
@@ -3823,7 +4064,13 @@ export const register: Register = (on, options) => {
     // the desktop: a title over its line, the control at the right, a hairline between rows; the terminal: one line each,
     // or on a narrow pane the title with the control and the line under them
     const line = (r: SettingRow) =>
-      Svg ? (
+      r.isWide ? (
+        <Box key={`row-${r.key}`} flexDirection="column">
+          <Text>{r.title}</Text>
+          {about(r, 'wrap')}
+          {control(r)}
+        </Box>
+      ) : Svg ? (
         <Box key={`row-${r.key}`} flexDirection="row" alignItems="center" gap={2}>
           <Box flexDirection="column" flexGrow={1} flexShrink={1}>
             <Text>{r.title}</Text>
@@ -3895,7 +4142,7 @@ export const register: Register = (on, options) => {
       const label = isSpeedShown && profile.speed ? speedLabel(await read($, speed)) : ''
       for (const text of [root?.text ?? '', label]) if (text !== '') footer += columnsOf(text) + 1
     }
-    return renderButtons($, e, e.props.maxColumns, isVoiceShown, footer) ?? next(e)
+    return renderButtons($, e, e.props.maxColumns, isVoiceShown && (await readTuning($)).flags.voice, footer) ?? next(e)
   })
 
   on('ui.message', async ($, e, next) => {
@@ -3909,7 +4156,8 @@ export const register: Register = (on, options) => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    const list = await read($, plans)
+    const { flags } = await readTuning($)
+    const list = (await read($, plans)).filter(p => flags.agentsBar || p.id !== AGENTS)
     // read, so another model colours the bars at once
     sessionModel = await read($, mainModel)
     const profile = await profileOf($, e.surface)
@@ -3917,7 +4165,7 @@ export const register: Register = (on, options) => {
     const rowsOf = (p: Plan, now: number) => (profile.agents ? shownAgents(p, now, stripBudget(list.length)) : null)
     const isFoldable = (p: Plan, now: number) => profile.agents && canFold(p, now, stripBudget(list.length))
     const shownCard = await read($, nextSteps)
-    const steps = shownCard && shownCard.items.length > 0 && !e.props.hasSurvey ? cardFor($, e, shownCard.items) : null
+    const steps = shownCard && shownCard.items.length > 0 && !e.props.hasSurvey ? cardFor($, e, shownCard) : null
     const note = e.props.hasSurvey ? null : await renderNote($, e, isKnowOn)
     const card = steps && note ? $.ui.resolve(e).Box({ flexDirection: 'column', gap: 1, children: [note, steps] }) : (note ?? steps)
     if (list.length === 0 || !profile.bars || e.props.hasSurvey || !(await read($, isOpen))) {
@@ -3958,6 +4206,8 @@ export const register: Register = (on, options) => {
       const gutter = cols >= 32 && nums.size > 0 ? Math.max(2, String(nums.size).length + 1) : 2
       const rowCols = Math.max(4, cols - gutter)
       const hasSections = cols >= 40
+      // the share stands in the pill of a bar with a time to tell; a track too short for both keeps it here
+      const isShareOut = trackW < 28 || list.some(p => !hasShareInPill(p, now))
       band = { requestId: e.requestId, W: trackW, S: rowCols, list, hasRows: profile.agents, hasSections }
       refusedAt = null
       refusedInRow = 0
@@ -3978,7 +4228,7 @@ export const register: Register = (on, options) => {
                     </Box>
                   ) : null}
                   <Raster key={`track-${p.id}`} columns={trackW} rows={1} cells={trackCells(p, trackW, now)} />
-                  <Text dimColor>{`${String(pct).padStart(3, FIGURE_SPACE)}%`}</Text>
+                  {isShareOut ? <Text dimColor>{trackW < 28 || !hasShareInPill(p, now) ? `${String(pct).padStart(3, FIGURE_SPACE)}%` : '    '}</Text> : null}
                   {hasFold ? (
                     <Box width={1} flexShrink={0}>
                       {isFoldable(p, now) ? <Button key={`fold-${p.id}`} plain dimColor label={p.isFolded ? '▸' : '▾'} onPress={() => foldPlan($, p.id)} /> : null}
@@ -4134,9 +4384,11 @@ export const register: Register = (on, options) => {
                   </Box>
                 ) : null}
                 <Box flexGrow={1} />
-                <Box flexShrink={0}>
-                  <Text dimColor>{`${String(pct).padStart(3, FIGURE_SPACE)}%`}</Text>
-                </Box>
+                {Svg && left !== '' ? null : (
+                  <Box flexShrink={0}>
+                    <Text dimColor>{`${String(pct).padStart(3, FIGURE_SPACE)}%`}</Text>
+                  </Box>
+                )}
                 {hasFold ? (
                   <Box width={5} flexShrink={0}>
                     {isFoldable(p, now) ? (
@@ -4165,7 +4417,7 @@ export const register: Register = (on, options) => {
                       // placed itself, or the desktop would lift it out as a hover card
                       <Box position="absolute" top={0} left={0}>
                         <Box display="none" hover={{ display: 'flex' }}>
-                          <Svg source={liveSource(track.clock, now)} alt={`${p.title} has run for ${elapsed(now - p.startedAt)}`} width={trackW} height={TRACK_H} />
+                          <Svg source={liveSource(track.clock, now)} alt={`${jobTitle(p)} has run for ${elapsed(now - p.startedAt)}`} width={trackW} height={TRACK_H} />
                         </Box>
                       </Box>
                     ) : null}
@@ -4402,9 +4654,9 @@ export const register: Register = (on, options) => {
     // a suggestion only for the main thread's own answer, and never for the turn end of our own fork
     if (!agentId && e.reason === 'answer' && turnByPerson && !forkInFlight()) {
       const seq = turnSeq
-      const tool = lastMainTool
+      const wasHandedOver = isHandedOver
       const session = await $.session.id().catch(() => '')
-      $.clock.after(1, () => suggestNext($, e.answer, e.turnId, seq, tool, session).catch(() => {}))
+      $.clock.after(1, () => suggestNext($, e.answer, e.turnId, seq, wasHandedOver, session).catch(() => {}))
     }
     return result
   })
@@ -4414,7 +4666,7 @@ export const register: Register = (on, options) => {
     const shown = await read($, nextSteps)
     const first = shown?.items[0]?.text
     // only the engine's own guess gives way; another plugin's deliberate suggestion and ours stay
-    if (!first || e.origin.kind !== 'suggestion') return next(e)
+    if (!first || !tuned().flags.nextGhost || e.origin.kind !== 'suggestion') return next(e)
     return next({ ...e, text: first })
   })
 }

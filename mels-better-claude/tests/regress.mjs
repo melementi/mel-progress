@@ -1670,7 +1670,7 @@ const C = {
         globalThis.LANGUAGE = lang
         await F.command('progress-settings')
         const nodes = await F.pane('settings', 'desktop')
-        const widths = nodes.filter(n => n.type === 'Svg' && /^(?!Shortest answer).*: \d/.test(String(n.props.alt)) && n.props.source.includes('class="tr"')).map(n => n.props.width)
+        const widths = nodes.filter(n => n.type === 'Svg' && /^(?!Shortest answer|How many|Agent rows).*: \d/.test(String(n.props.alt)) && n.props.source.includes('class="tr"')).map(n => n.props.width)
         got[lang] = [...new Set(widths)].join()
       }
     } finally {
@@ -1698,7 +1698,7 @@ const C = {
           const stays = w.filter(n => n.type === 'Button' && String(n.props.key).startsWith('stay-')).map(n => n.props.label)
           const states = ['twinkle', 'speed', 'autoclose', 'sounds'].map(k => stateOf(w, k))
           const isFull =
-            heads === 2 &&
+            heads === 3 &&
             said.every(x => x.trim() !== '' && !/[{}|]|undefined/.test(x)) &&
             said.some(x => x.includes('tok/s')) &&
             stays.length === 3 &&
@@ -1752,7 +1752,7 @@ const C = {
     const termLit = stayButtons(await E.pane('settings', 'terminal')).filter(n => !n.props.dimColor).length
     return [
       `blue switches ${blue.join()}; themed ${isThemed}; plain Buttons over them ${isPlainOver}; seconds and next-steps cells ${cells.length}, raised ${raised.join()}; terminal ${glyphs}, picked ${termPicked}; dim while off ${isDimOff}; lit once on: desktop ${lit}, terminal ${termLit}`,
-      blue.join() === 'Effects: On,Speed: On,Context bar: On,Haiku titles and time estimates: On,You should know: On,Prompt buttons: On,Sounds: On,Suggest commands: On' && switches.length === 9 && isThemed && isPlainOver && cells.length === 13 && raised.join() === 'Settings tab: Progress,Stays for: 30 s,Next steps: Off,Shortest answer: 80' && glyphs === '━━●suggestion,●━━' && termPicked === '30 s' && isDimOff && lit === '30 s' && termLit === 3,
+      blue.join() === 'Effects: On,Speed: On,Context bar: On,Haiku titles and time estimates: On,You should know: On,Prompt buttons: On,Model colours: On,Step at work: On,Agents bar: On,Sounds: On,Chime on a question: On,Chime on the finish: On,Amber on a question: On,Learn from past work: On,Buttons on the card: On,First one in the box: On,Side chat: On,Suggest commands: On' && switches.length === 19 && isThemed && isPlainOver && cells.length === 23 && raised.join() === 'Settings tab: Progress,Agent rows: 5,Stays for: 30 s,Next steps: Off,How many: 3,Shortest answer: 80' && glyphs === '━━●suggestion,●━━' && termPicked === '30 s' && isDimOff && lit === '30 s' && termLit === 3,
     ]
   },
   async settings_window_gives_its_lines_a_row_on_a_narrow_terminal() {

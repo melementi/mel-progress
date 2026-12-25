@@ -3,6 +3,7 @@
 export type Suggestion = { text: string; isRecommended: boolean }
 
 const MAX_SUGGESTIONS = 3
+const WORDS = ['one short prompt', 'up to 2 short prompts, one per line', 'up to 3 short prompts, one per line', 'up to 4 short prompts, one per line', 'up to 5 short prompts, one per line']
 
 // ESC sequences, control characters, zero-width / bidi / invisible format characters, and tag characters
 const ESC_SEQ = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[@-Z\\-_])/g
@@ -14,7 +15,8 @@ export function sanitize(text: string): string {
 
 export function askedQuestion(answer: string): boolean {
   const lines = answer.split('\n').map((l) => l.trim()).filter(Boolean)
-  return (lines[lines.length - 1] ?? '').endsWith('?')
+  // ？ and ؟ are the full-width (zh, ja) and Arabic marks; bold, code, a bracket or a quote may close the question
+  return /[?？؟][*_`)\]"'»”’」』）]*$/.test(lines[lines.length - 1] ?? '')
 }
 
 // "/a /b /c", cut on a whole entry so the list never ends mid-name
@@ -29,19 +31,22 @@ export function commandsList(names: readonly string[], cap = 6000): string {
   return out
 }
 
-export function forkPrompt(args: { askedQuestion: boolean; commands?: string }): string {
+export function forkPrompt(args: { askedQuestion: boolean; commands?: string; count?: number; avoid?: readonly string[] }): string {
   const lines = [
     'Do not use any tools. Answer immediately and briefly, with no deliberation.',
     'Output only the suggestion lines (or NONE), no preface or commentary.',
     '',
-    'Suggest what the user might type next, as up to 3 short prompts, one per line, no numbering or quotes.',
+    `Suggest what the user might type next, as ${WORDS[(args.count ?? MAX_SUGGESTIONS) - 1] ?? WORDS[2]}, no numbering or quotes.`,
+    '- Write each as the user would say it to you: a complete request in at most 15 words, in the language they write in.',
     '- Name the real file, test, error or decision from this conversation; nothing generic.',
     args.askedQuestion
       ? '- Your last message above asked the user a question: the suggestions are the likely answers to it.'
       : '- Suggest the natural next step toward the user\'s goal, based on your last message above.',
     '- Nothing destructive or outward-facing (deleting, pushing, deploying, sending) unless the conversation points there.',
     '- Put * at the start of the one you recommend most; it is listed first.',
-    '- Most turns need no suggestion. If nothing useful stands out, answer exactly NONE.',
+    ...((args.avoid?.length ?? 0) > 0
+      ? ['- The user saw these and asked for other ideas, so offer different ones:', ...args.avoid!.map(t => `  ${t}`), '- If nothing else is useful, answer exactly NONE.']
+      : ['- Each must be a different direction, not a rewording of another.', '- Most turns need no suggestion. If nothing useful stands out, answer exactly NONE.']),
   ]
   if (args.commands) {
     lines.push("- You may suggest one of the session's slash commands, only from this list: " + args.commands)
@@ -49,13 +54,16 @@ export function forkPrompt(args: { askedQuestion: boolean; commands?: string }):
   return lines.join('\n')
 }
 
-export function parseSuggestions(reply: string, commands: ReadonlySet<string> | null): Suggestion[] {
+export function parseSuggestions(reply: string, commands: ReadonlySet<string> | null, max = MAX_SUGGESTIONS): Suggestion[] {
   const seen = new Set<string>()
   const items: Suggestion[] = []
   for (const raw of reply.split('\n')) {
     let line = raw.trim()
     if (!line) continue
     let flagged = false
+    // a line in bold is no recommendation
+    const bold = line.match(/^((?:\*\s+|[-•]\s*|\d+[.)]\s*)?)\*\*(.+?)\*\*(.*)$/)
+    if (bold) line = `${bold[1]}${bold[2]}${bold[3]}`
     for (;;) {
       const m = line.match(/^(?:(\*)|[-•]|\d+[.)])\s*/)
       if (!m || !m[0]) break
@@ -75,7 +83,7 @@ export function parseSuggestions(reply: string, commands: ReadonlySet<string> | 
     if (seen.has(line)) continue
     seen.add(line)
     items.push({ text: line, isRecommended: flagged })
-    if (items.length === MAX_SUGGESTIONS) break
+    if (items.length === max) break
   }
   if (items.length === 0) return []
   const first = Math.max(0, items.findIndex((s) => s.isRecommended))

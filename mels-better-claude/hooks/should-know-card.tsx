@@ -3,7 +3,10 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
+import { ask } from './ask'
 import { draftSuggestion } from './next-card'
+import { openSide } from './side-chat'
+import { tuned } from './tuned'
 import { asTopics, cleanPage, explainPrompt, isDue, isRepeat, lookPrompt, newWatch, parseNote, surfacesAllow, withTopic } from './should-know'
 import type { Watch } from './should-know'
 import { UPDATE_PLAN_TOOL, WRAP_UP_TOOL } from './tasklist'
@@ -37,6 +40,8 @@ export async function startWatch($: EngineInterface, isByPerson: boolean) {
   watch = newWatch(await $.clock.now())
   if (!isByPerson) return
   round++
+  // the look still out is dropped by its round, and would leave this set for good
+  isLooking = false
   if ((await read($, knowNote)) !== null) await update($, knowNote, () => null)
 }
 
@@ -83,8 +88,7 @@ export async function watchTurn($: EngineInterface, isOn: boolean, tool?: string
 async function look($: EngineInterface, w: Watch, mine: number) {
   const session = await $.session.id().catch(() => '')
   const [seen, known] = [await topics($, SEEN), await topics($, KNOWN)]
-  // no effort named: another level than the session's could cost a cache write of the whole conversation
-  const reply = await $.model.fork({ prompt: lookPrompt(seen, known) })
+  const reply = await ask($, 'know', lookPrompt(seen, known))
   if (!reply.isAnswered) return
   const note = parseNote(reply.text)
   if (!note || isRepeat(note.text, [...seen, ...known])) return
@@ -102,7 +106,7 @@ async function learnMore($: EngineInterface, note: KnowNote) {
   await update($, knowPage, () => ({ note: note.text, body: '', state: 'loading' as const }))
   await away($)
   await $.ui.open({ id: KNOW_PANE, title: note.tag, focus: true, closeOnEscape: true })
-  const reply = await $.model.fork({ prompt: explainPrompt(note.text) }).catch(() => null)
+  const reply = await ask($, 'know', explainPrompt(note.text)).catch(() => null)
   const body = reply?.isAnswered ? cleanPage(reply.text) : ''
   // another note was opened meanwhile: the pane is its
   await update($, knowPage, held => (held?.note !== note.text ? held : { ...held, body, state: body === '' ? ('failed' as const) : ('ready' as const) }))
@@ -122,6 +126,7 @@ export async function renderNote($: EngineInterface, e: Drawing, isOn: boolean) 
       </Text>
       <Box flexDirection="row" gap={1}>
         <Button key="know-more" label="Learn more" onPress={() => void learnMore($, note).catch(fail)} />
+        {tuned().flags.sideChat ? <Button key="know-side" label="Ask in side chat" onPress={() => void openSide($, `Tell me more about this: ${note.text}`).catch(fail)} /> : null}
         <Button key="know-known" plain dimColor label="Knew this" onPress={() => void keepTopic($, KNOWN, note.text).then(() => away($)).catch(fail)} />
         <Button key="know-away" plain dimColor label="Dismiss" onPress={() => void away($).catch(fail)} />
       </Box>
