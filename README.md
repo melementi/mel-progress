@@ -2,7 +2,7 @@
 
 A Claude Code mod that shows what Claude is doing and how long it will take. Plan bars and one live row per subagent or teammate sit above the prompt.
 
-![The plan bar with time left and share done, the step at work, three agent rows in their model colours, and a Heads up note above the message box](docs/bars-agents-heads-up.png)
+![The plan bar with time left and share done, the step at work, five agent rows in their model colours, and a Heads up note above the message box](docs/bars-agents-heads-up.png)
 
 ![A finished bar with the Next steps card: three suggested prompts, one marked Recommended](docs/next-steps.png)
 
@@ -121,6 +121,10 @@ The same on every screen, except where a row says desktop.
 ### Models tab
 
 A model (Session, Haiku, Sonnet, Opus, Fable) and an effort (Auto to Max) for each request. See [Models and effort](#models-and-effort).
+
+![The Models tab: a model and an effort for the bar titles, Next steps, You should know, the side chat and agents from Next steps](docs/settings-models.png)
+
+<sub>Rendered from the mod's own drawing code, with Next steps turned on.</sub>
 
 | Request | Default | Also here |
 |---|---|---|
