@@ -13,11 +13,10 @@
     {
       "name": "mels-intelligent-ui",
       "source": {
-        "source": "github",
-        "repo": "melementi/mels-intelligent-ui",
-        "sha": "451e9f25b8809d3d4f067788783c2496626cbf94"
+        "source": "url",
+        "url": "https://github.com/melementi/mels-intelligent-ui.git"
       },
-      "description": "Optional add-on for mels-better-claude: Claude's answers as rendered pictures in kitty, Ghostty and iTerm2, with Typst for diagrams and math. Our fork of Intelligent UI by razorback16 (MIT), pinned to one commit"
+      "description": "Optional add-on for mels-better-claude: Claude's answers as rendered pictures in kitty, Ghostty and iTerm2, with Typst for diagrams and math. Our fork of Intelligent UI by razorback16 (MIT), updated from its main branch"
     }
   ],
   "renames": {

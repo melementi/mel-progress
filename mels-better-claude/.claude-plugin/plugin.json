@@ -1,6 +1,5 @@
 {
   "name": "mels-better-claude",
-  "version": "4.0.0",
   "description": "Plan bars with the time left and the step at work, a small bar for every agent, next steps with a side chat, separate display profiles for the terminal and the desktop app, and a model and effort of your choice for everything it asks. Formerly mel-progress",
   "author": {
     "name": "melementi",

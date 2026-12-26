@@ -35,7 +35,7 @@ The desktop app can start its sessions with updates off (`DISABLE_AUTOUPDATER=1`
 "env": { "FORCE_AUTOUPDATE_PLUGINS": "1" }
 ```
 
-From then on Claude Code looks for a new version within ten minutes of your first message in a session, and uses it from the next start or `/reload-plugins`. To update by hand: `claude plugin marketplace update mel-mods`, then `claude plugin update mels-better-claude@mel-mods`. Auto-update means you run what this repository publishes, so turn it on only if you trust it.
+Neither plugin has a version number: every commit on the main branch counts as a new version. From then on Claude Code looks for one within ten minutes of your first message in a session, and uses it from the next start or `/reload-plugins`. To update by hand: `claude plugin marketplace update mel-mods`, then `claude plugin update mels-better-claude@mel-mods`. Auto-update means you run what this repository publishes, so turn it on only if you trust it.
 
 A new install hides nothing and changes no colours. In `/progress-settings` you can make the terminal quieter (Terminal tab, Clean or Balanced), put a picture behind the desktop app (Desktop tab, Backdrop), and turn off what costs tokens (see "What it sends and keeps"). To see task bars in the terminal, set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in your shell.
 
@@ -172,7 +172,7 @@ The **Models** tab of `/progress-settings` picks a model (Session, Haiku, Sonnet
 claude plugin install mels-intelligent-ui@mel-mods
 ```
 
-The marketplace pins it to one exact commit, so it changes only when a new version of this marketplace names another commit. It makes no network request of its own.
+It updates from the main branch of its repository, like the mod itself: with auto-update on, every commit there is a new version. It makes no network request of its own.
 
 It draws Claude's answers as typeset pictures in kitty, Ghostty and iTerm2, and needs [Typst](https://typst.app). In Windows terminals and the desktop app answers show as the usual text, and it does nothing there. Once it is on, the same tab has its on/off switch and settings (theme, sizes, editor, row grid, picture select). Each press runs its `/iui` command, so a change waits until Claude is idle. If the original cc-intelligent-ui is installed, turn it off first: both have the `/iui` command, and the tab says so.
 

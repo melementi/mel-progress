@@ -1,5 +1,5 @@
 // An optional add-on that draws answers as pictures in terminals that can show them: mels-intelligent-ui, our fork of
-// Intelligent UI by razorback16 (MIT). It is a plugin of its own, in its own repository, at the commit the marketplace pins:
+// Intelligent UI by razorback16 (MIT). It is a plugin of its own, in its own repository, installed from its main branch:
 // nothing of it is copied here and this mod runs without it. The switch adds it with Claude Code's own `claude plugin`
 // command; its choices are read from its store file and changed through its own /iui command.
 import type { EngineInterface } from 'claude-code'
@@ -79,7 +79,7 @@ export function whyNot(r: { stdout: string; stderr: string }): string {
   return text.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 160)
 }
 
-// Only ever after a press. It installs the add-on at the pinned commit; one that is there but turned off is turned on again
+// Only ever after a press. It installs the add-on; one that is there but turned off is turned on again
 export async function addPictures($: EngineInterface, redraw: () => Promise<unknown>) {
   if (adding.step === 'busy' || adding.step === 'added') return
   adding = { step: 'busy' }

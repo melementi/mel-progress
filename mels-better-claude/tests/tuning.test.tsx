@@ -327,7 +327,7 @@ test('a press on Side chat opens the pane with the answer, and nothing joins the
 
 const words = async (ui: { findAll: (q: { type: string }) => Promise<unknown> }) => ((await ui.findAll({ type: 'Text' })) as { text?: unknown }[]).map(t => String(t.text)).join('|')
 
-test('the picture add-on is off until its switch is pressed; a press installs the pinned one, and says what to do next', async ($, on) => {
+test('the picture add-on is off until its switch is pressed; a press installs it, and says what to do next', async ($, on) => {
   engine(on)
   const ran: string[][] = []
   const codes = [1, 0]
