@@ -8,13 +8,39 @@ A Claude Code mod that shows what Claude is doing and how long it will take. Pla
 
 <sub>Illustrations of the desktop app with example data: the bars and cards come from the mod's own drawing code, the message box and footer are drawn to match the app. The Next steps card is off by default.</sub>
 
-## Highlights
+## Features
 
-- **Time left on task and agent bars**, from the session's own task list, with [estimates](#what-it-shows) that learn from your past work.
-- **A row and a [side pane](#what-it-shows) for every agent**: tool in use, steps, time, tokens, timeline and messages.
-- **[You should know](#you-should-know-desktop)**: on long tasks, a short note about a decision or risk you might miss (desktop).
-- **[Next steps](#next-steps)**: prompts you could send next (off by default).
-- **[Side chat](#side-chat)**, [prompt buttons](#prompt-buttons), [quieter display profiles](#display-profiles), a [context and prompt cache figure](#context-bar-desktop) and [39 backdrops](#backdrop-desktop).
+**Progress**
+
+- [Plan bars](#what-it-shows) from the session's task list, the terminal's task tools and approved plans.
+- Time left and share done, the step at work, and estimates that learn from your past work.
+- A row per subagent and teammate, in its model's colour, with a [side pane](#what-it-shows) for each.
+- Amber when Claude waits for you, red for a failed batch, a chime for a question and for a finish.
+
+**Help while you work**
+
+- [You should know](#you-should-know-desktop): a short note about a decision or risk you might miss (desktop).
+- [Next steps](#next-steps): prompts to send next, with Send, Side chat, Add to box, Give to an agent, Copy, Remove and Other ideas (off by default).
+- [Side chat](#side-chat): ask about the conversation without adding to it.
+- [Send and Voice buttons](#prompt-buttons) beside the message box.
+
+**Footer**
+
+- Speed in tokens per second.
+- [Tokens in use](#context-bar-desktop) with a Context pane, and [time left in the prompt cache](#prompt-cache-desktop) (desktop).
+- [Sudo status](#sudo-status), for computers that grant sudo for a time.
+
+**Looks**
+
+- [Display profiles](#display-profiles): quieter terminal or app, with shorter answers.
+- [39 backdrops](#backdrop-desktop) for the desktop app, some animated and interactive.
+- [Answers as pictures](#answers-as-pictures-terminal) in capable terminals (optional add-on).
+
+**Control**
+
+- A [settings window](#settings) with a switch for nearly everything.
+- A [model and an effort](#models-and-effort) for each request the mod makes.
+- [Commands](#commands) for the bars, the agents, the side chat and the settings.
 
 ## Install
 
@@ -49,6 +75,71 @@ The desktop app can start its sessions with updates off (`DISABLE_AUTOUPDATER=1`
 ```
 
 Neither plugin has a version number: every commit on the main branch counts as a new version. From then on Claude Code looks for one within ten minutes of your first message in a session, and uses it from the next start or `/reload-plugins`. To update by hand: `claude plugin marketplace update mel-mods`, then `claude plugin update mels-better-claude@mel-mods`. Auto-update means you run what this repository publishes, so turn it on only if you trust it.
+
+## Settings
+
+Type `/progress-settings`, or click the ⚙ in the footer (desktop and fullscreen terminal). A change applies at once and is remembered (the pictures add-on's waits until Claude is idle). The window's original labels come in 35 languages and follow your language setting; newer rows and the other tabs are in English. `/progress-settings <tab>` opens a tab directly: `progress`, `models`, `terminal`, `desktop`, `claude` or `backdrop`.
+
+![The settings window on the Progress tab: tabs for Progress, Models, Terminal, Desktop and Claude Code, and a switch for each feature](docs/settings.png)
+
+<sub>Rendered from the mod's own drawing code. The window scrolls further than shown.</sub>
+
+### Progress tab
+
+The same on every screen, except where a row says desktop.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Effects | On | Twinkling dots in the bars and agent rows |
+| Speed | On | Tokens per second in the footer |
+| Context bar (desktop) | On | Tokens in use in the footer |
+| Prompt cache (desktop) | On | Time left in the prompt cache, in the footer |
+| Haiku titles and time estimates | On | The small requests that title the work and judge the time left |
+| You should know (desktop) | On | The notes on long tasks |
+| Prompt buttons | On | Send and Voice beside the message box |
+| Voice button | On | Shown when the session has `/voice` |
+| Model colours | On | Bars and rows wear the colour of their model |
+| Step at work | On | The line under a bar for the current step |
+| Agents bar | On | A bar for agents that work outside a task list |
+| Agent rows | 5 | The most under one bar: 3, 5 or 8 |
+| Auto-close | On | A finished bar leaves on its own |
+| Stays for | 30 s | 10, 30 or 60 seconds |
+| Sounds | On | Both chimes |
+| Chime on a question | On | When Claude waits for you |
+| Chime on the finish | On | When a bar is done |
+| Amber on a question | On | A bar turns amber when an answer ends on a question |
+| Learn from past work | On | Keeps job and agent times on this computer |
+| What was learnt | | Shows how much is kept; **Forget** clears it |
+| Next steps | Off | Off, Terminal or Everywhere |
+| How many | 3 | 1 to 5 suggestions |
+| Buttons on the card | On | The buttons beside each suggestion |
+| First one in the box | On | The first suggestion stands dim in the message box |
+| Side chat | On | `/side` and the Side chat buttons |
+| Shortest answer | 80 | Characters an answer needs to get next steps: 40, 80 or 200 |
+| Suggest commands | On | A next step may be a slash command |
+
+### Models tab
+
+A model (Session, Haiku, Sonnet, Opus, Fable) and an effort (Auto to Max) for each request. See [Models and effort](#models-and-effort).
+
+| Request | Default | Also here |
+|---|---|---|
+| Bar titles and time estimates | Haiku, Low | How often (Calm, Normal, Often), A look for each step (off), A look for each agent (on) |
+| Next steps | Session, Auto | |
+| You should know | Session, Auto | |
+| Side chat | Session, Auto | |
+| Agents from Next steps | Session (model only) | |
+
+### Terminal and Desktop tabs
+
+One [display profile](#display-profiles) each. A preset (Clean, Balanced, Full) sets every choice at once: tool calls (Full, Compact, Hidden), answer length (Normal, Short, Brief), failed calls, working notes, task notices, plan bars, agent rows and the speed figure. Changing one of them can make the profile Custom. Brief, one to three sentences, is in no preset. Sudo status appears once it is configured.
+
+- **Terminal** adds Status line, Turn time, Tips and offers, Welcome banner, and the [pictures add-on](#answers-as-pictures-terminal) with its theme, text size, width, height, editor, row grid, picture select and Details (why pictures do or do not show).
+- **Desktop** adds [Backdrop](#backdrop-desktop) and Animated and interactive. This tab also covers VS Code and mobile.
+
+### Claude Code tab
+
+Claude Code's own display and notification settings, written as `/config` writes them: theme, output style, time format, reduced motion, prompt suggestions, recap, progress bar, PR status, auto-scroll, copy on select, auto-compact and notifications. A row shows only if your version has it and it is not locked. Permission, model and update settings are not offered.
 
 ## What it shows
 
@@ -86,7 +177,7 @@ While a bar is at work, the list and each agent at work (up to 40) has a small `
 | `/progress-clear` | Removes every bar. |
 | `/progress-agents` | Folds or shows the agent rows (on the desktop and in the fullscreen terminal each bar with rows also has a fold button). |
 | `/progress-autoclose` | Turns on, or off again, a finished bar leaving on its own after `doneBarSeconds`. On by default. Off, a finished bar stays until it is closed. |
-| `/progress-settings [tab]` | Opens the settings window (also the ⚙ in the footer, on the desktop and in the fullscreen terminal), at `progress`, `models`, `terminal`, `desktop`, `claude` or `backdrop` when named. **Progress**: effects, speed, Context bar and Prompt cache (desktop), You should know (desktop), prompt buttons, auto-close and its seconds, sounds, next steps and their options, the side chat, and a switch for each smaller part (model colours, the step at work, the Agents bar, each chime, learning from past work with a Forget button). **Models**: a model and an effort for each request the mod makes, and how often the looks come. **Terminal** also holds the switch and settings of the pictures add-on. **Terminal** and **Desktop**: the display profiles. **Claude Code**: its own display and notification settings (theme, output style, notifications and others), written as `/config` writes them; permission, model and update settings are not offered. |
+| `/progress-settings [tab]` | Opens the [settings window](#settings). |
 | `/side [question]` | Opens the side chat, and asks the question when there is one. |
 | `/mel-agents` | Lists the agents with the numbers their rows carry. |
 | `/mel-agent n` | Opens the pane of agent number `n`: the keyboard path where a click cannot reach a row (terminal outside fullscreen). |
