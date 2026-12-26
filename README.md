@@ -9,13 +9,13 @@ claude plugin marketplace update mel-mods
 claude plugin install mels-better-claude@mel-mods
 ```
 
-The first moves the entry in your settings to the new name; the second installs it with Intelligent UI. Until the second has run, the mod does not load.
+The first moves the entry in your settings to the new name; the second installs the new name.
 
 Forked from plan-progress by Kirill Serditov (zycck/claude-mods), MIT. Based on plan-progress 1.0.0 (upstream commit aa1c260). See [LICENSE](LICENSE).
 
 ## Install
 
-This also installs [Intelligent UI](https://github.com/razorback16/cc-intelligent-ui) by razorback16 (MIT), which draws answers as pictures in the terminals that can show them. See "Answers as pictures". The mod needs that plugin installed and enabled to load; turn its pictures off in the settings rather than the plugin in `/plugin`.
+Drawing answers as pictures is an optional add-on. It is not installed by default. See "Answers as pictures".
 
 ```
 /plugin install mels-better-claude --marketplace melementi/mels-better-claude
@@ -39,7 +39,7 @@ From then on Claude Code looks for a new version within ten minutes of your firs
 
 A new install hides nothing and changes no colours. In `/progress-settings` you can make the terminal quieter (Terminal tab, Clean or Balanced), put a picture behind the desktop app (Desktop tab, Backdrop), and turn off what costs tokens (see "What it sends and keeps"). To see task bars in the terminal, set `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in your shell.
 
-The mod makes no network calls of its own and has no edit gate and no reminders on tool results. It adds one short section to the system prompt, and only on a screen whose Answer length is not Normal (see Display profiles). Its model calls are the looks at a bar at work (titles and time estimates; one small request per list and per agent now and then), the optional Next steps card (one per eligible turn end, off by default), the side chat (one per question you ask in it) and, in the desktop app, You should know (at most two per long turn). Each has a switch, and a model and effort of its own in the Models tab.
+The mod makes no network calls of its own (the **Pictures** switch, when you turn it on, has Claude Code download the add-on from GitHub) and has no edit gate and no reminders on tool results. It adds one short section to the system prompt, and only on a screen whose Answer length is not Normal (see Display profiles). Its model calls are the looks at a bar at work (titles and time estimates; one small request per list and per agent now and then), the optional Next steps card (one per eligible turn end, off by default), the side chat (one per question you ask in it) and, in the desktop app, You should know (at most two per long turn). Each has a switch, and a model and effort of its own in the Models tab.
 
 ## What it shows
 
@@ -122,6 +122,13 @@ On the desktop app the footer row under the message box, beside the model picker
 - Data comes from the engine's own `$.session.usage()` and the `session.measure` event, read again every second while Claude works and every 30 s between turns. The auto-compact window comes from its `summary` breakdown (local estimates, about 40 ms), read only while a desktop draws the chip: after a turn, when the model's window changes, and every 15 s (once a minute between turns). No model calls, no token cost.
 - Desktop only: the terminal, VS Code and mobile get nothing new.
 
+## Prompt cache (desktop)
+
+Beside it stands how long the conversation stays in the prompt cache, in the words and colours of a terminal status line: `● 47m` in green, yellow in the last 10 minutes, red in the last 2 (seconds in the last minute), and a dim `○ cold` once it has expired, when your next message pays for the whole conversation again. A cache that lives 5 minutes goes from green to red at 2. It counts down between turns and starts again with each request (`mels-better-claude/hooks/cache-figure.ts`).
+
+- The **Prompt cache** switch in the Progress tab of `/progress-settings` on the desktop hides it; it is on by default.
+- It comes with the same read as the context figure: no model call, no token cost. It has no count of misses, as the engine tells a mod none.
+
 ## Next steps
 
 After an answer, a small card under the bars offers prompts you could send next (three, or one to five as you set it), with one marked Recommended and listed first. Press a row (or type its digit `1`-`3` into an empty message box) to put that prompt in the box; nothing is sent until you press Send. `0` or the dismiss button closes the card, and the next turn of yours hides it. The digits are taken only in an empty box, so when Claude ends with "1 or 2?" a bare `2` presses row 2 instead of typing 2; type it with a word, or dismiss the card with `0` first. The first suggestion also appears as the dim suggestion in the box.
@@ -159,7 +166,17 @@ The **Models** tab of `/progress-settings` picks a model (Session, Haiku, Sonnet
 
 ## Answers as pictures (terminal)
 
-[Intelligent UI](https://github.com/razorback16/cc-intelligent-ui) by razorback16 is installed with this mod as a plugin of its own, from its own repository, so it updates from there and none of its code is copied here. It draws Claude's answers as typeset pictures in kitty, Ghostty and iTerm2, and needs [Typst](https://typst.app). In other terminals, Windows Terminal among them, answers stay text. The Terminal tab of `/progress-settings` turns it on and off and sets its theme, sizes, editor and the rest; each press runs its `/iui` command, so a change waits until Claude is idle.
+[mels-intelligent-ui](https://github.com/melementi/mels-intelligent-ui) is an optional add-on: our own fork of [Intelligent UI](https://github.com/razorback16/cc-intelligent-ui) by razorback16 (MIT), in its own repository. The mod does not need it, and it is not installed by default. The **Pictures** switch in the Terminal tab of `/progress-settings` downloads and installs it; then type `/reload-plugins`. By hand:
+
+```
+claude plugin install mels-intelligent-ui@mel-mods
+```
+
+The marketplace pins it to one exact commit, so it changes only when a new version of this marketplace names another commit. It makes no network request of its own.
+
+It draws Claude's answers as typeset pictures in kitty, Ghostty and iTerm2, and needs [Typst](https://typst.app). In Windows terminals and the desktop app answers show as the usual text, and it does nothing there. Once it is on, the same tab has its on/off switch and settings (theme, sizes, editor, row grid, picture select). Each press runs its `/iui` command, so a change waits until Claude is idle. If the original cc-intelligent-ui is installed, turn it off first: both have the `/iui` command, and the tab says so.
+
+What differs in the fork: links open on a second click after naming their site, a drawing stays inside its own box, copies are cleaned of control characters, plans with text a picture would leave out are shown as text, and it does less work.
 
 ## You should know (desktop)
 
@@ -190,7 +207,7 @@ The **Prompt buttons** switch in `/progress-settings` (every surface) turns both
 | `/progress-clear` | Removes every bar. |
 | `/progress-agents` | Folds or shows the agent rows (on the desktop and in the fullscreen terminal each bar with rows also has a fold button). |
 | `/progress-autoclose` | Turns on, or off again, a finished bar leaving on its own after `doneBarSeconds`. On by default. Off, a finished bar stays until it is closed. |
-| `/progress-settings [tab]` | Opens the settings window (also the ⚙ in the footer, on the desktop and in the fullscreen terminal), at `progress`, `models`, `terminal`, `desktop`, `claude` or `backdrop` when named. **Progress**: effects, speed, Context bar (desktop), You should know (desktop), prompt buttons, auto-close and its seconds, sounds, next steps and their options, the side chat, and a switch for each smaller part (model colours, the step at work, the Agents bar, each chime, learning from past work with a Forget button). **Models**: a model and an effort for each request the mod makes, and how often the looks come. **Terminal** also holds the settings of Intelligent UI. **Terminal** and **Desktop**: the display profiles. **Claude Code**: its own display and notification settings (theme, output style, notifications and others), written as `/config` writes them; permission, model and update settings are not offered. |
+| `/progress-settings [tab]` | Opens the settings window (also the ⚙ in the footer, on the desktop and in the fullscreen terminal), at `progress`, `models`, `terminal`, `desktop`, `claude` or `backdrop` when named. **Progress**: effects, speed, Context bar and Prompt cache (desktop), You should know (desktop), prompt buttons, auto-close and its seconds, sounds, next steps and their options, the side chat, and a switch for each smaller part (model colours, the step at work, the Agents bar, each chime, learning from past work with a Forget button). **Models**: a model and an effort for each request the mod makes, and how often the looks come. **Terminal** also holds the switch and settings of the pictures add-on. **Terminal** and **Desktop**: the display profiles. **Claude Code**: its own display and notification settings (theme, output style, notifications and others), written as `/config` writes them; permission, model and update settings are not offered. |
 | `/side [question]` | Opens the side chat, and asks the question when there is one. |
 | `/mel-agents` | Lists the agents with the numbers their rows carry. |
 | `/mel-agent n` | Opens the pane of agent number `n`: the keyboard path where a click cannot reach a row (terminal outside fullscreen). |

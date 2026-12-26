@@ -2,6 +2,8 @@ import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 
+import { cacheFigure } from '../hooks/cache-figure'
+
 type Test$ = Engine
 type Surface = 'terminal' | 'desktop' | 'vscode' | 'mobile'
 type Row = Record<string, unknown>
@@ -12,6 +14,7 @@ let logs: string[] = []
 let usage: { tokens?: number; window: number; percent?: number } = { window: 200000 }
 let usageCalls: unknown[] = []
 let limit: number | undefined
+let promptCache: unknown
 let clock: ReturnType<typeof mock.clock>
 let configRows: Row[] = []
 
@@ -20,6 +23,7 @@ function engine(on: On) {
   logs = []
   usageCalls = []
   limit = undefined
+  promptCache = undefined
   configRows = []
   usage = { window: 200000 }
   mock.env(on, {})
@@ -34,7 +38,7 @@ function engine(on: On) {
   on('session.usage', (_, e) => {
     usageCalls.push(e)
     const isFull = JSON.stringify(e).includes('breakdown')
-    return { value: { context: isFull && limit !== undefined ? { ...usage, breakdown: { rawMaxTokens: limit } } : usage } } as never
+    return { value: { context: isFull && limit !== undefined ? { ...usage, breakdown: { rawMaxTokens: limit } } : usage, promptCache } } as never
   })
   on('session.measure', () => ({ changed: [] }) as never)
   on('ui.open', (_, e) => {
@@ -226,4 +230,49 @@ test('a terminal session never asks for the breakdown', async ($, on) => {
   await footer($, 'terminal')
   await clock.advance(40_000)
   for (const c of usageCalls) expect(JSON.stringify(c)).not.toContain('breakdown')
+})
+
+const cached = (minutes: number | null, ttl: '5m' | '1h' = '1h') => ({ isWarm: minutes !== null, ttl, ...(minutes === null ? {} : { expiresAt: 1_000_000 + minutes * 60_000 }) })
+
+test('the prompt cache figure is worded and coloured as the status line', () => {
+  const at = (minutes: number | null, ttl: '5m' | '1h' = '1h') => cacheFigure(cached(minutes, ttl), 1_000_000)
+  expect(cacheFigure(undefined, 1_000_000)).toBe(null)
+  expect(at(47.9)).toEqual({ text: '● 47m', color: 'success' })
+  expect(at(10)).toEqual({ text: '● 10m', color: 'warning' })
+  expect(at(1.5)).toEqual({ text: '● 1m', color: 'error' })
+  expect(at(0.7)).toEqual({ text: '● 50s', color: 'error' })
+  expect(at(4, '5m')).toEqual({ text: '● 4m', color: 'success' })
+  expect(at(2, '5m')).toEqual({ text: '● 2m', color: 'error' })
+  expect(at(0)).toEqual({ text: '○ cold' })
+  expect(at(null)).toEqual({ text: '○ cold' })
+})
+
+test('the desktop footer shows the prompt cache and counts it down; the terminal does not; its switch hides it', async ($, on) => {
+  engine(on)
+  await start($)
+  const shown = async (surface: Surface) => {
+    const ui = await footer($, surface)
+    const hit = (await ui.findAll({ type: 'Text' })).find(t => /^[●○]/.test(String(t.text ?? '')))
+    await ui.unmount()
+    return hit ? `${String(hit.text)}|${String(hit.props.color ?? 'dim')}` : null
+  }
+  expect(await shown('desktop')).toBe(null)
+  const measured = async (minutes: number) => {
+    promptCache = cached(minutes)
+    await $.session.measure({ context: { window: 200000 }, rateLimits: [], promptCache } as never)
+  }
+  await measured(10.2)
+  expect(await shown('desktop')).toBe('● 10m|success')
+  expect(await shown('terminal')).toBe(null)
+  await clock.advance(15_000)
+  expect(await shown('desktop')).toBe('● 9m|warning')
+  // a request starts it again; then it runs out with nothing measured
+  await measured(0.5)
+  expect(await shown('desktop')).toBe('● 20s|error')
+  await clock.advance(16_000)
+  expect(await shown('desktop')).toBe('○ cold|dim')
+  const pane = await $.ui.mount({ plugin: 'mels-better-claude', surface: 'desktop', component: 'Pane', requestId: 'settings', props: { title: 'Settings' }, viewport: { columns: 100, rows: 40 } } as never)
+  await pane.press({ key: 'flag-cache' })
+  await pane.unmount()
+  expect(await shown('desktop')).toBe(null)
 })

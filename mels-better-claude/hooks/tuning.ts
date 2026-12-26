@@ -47,6 +47,7 @@ export const DEFAULT_TUNING: Tuning = {
     voice: true,
     // the backdrops stand still until it is turned on
     motion: false,
+    cache: true,
   },
 }
 export type Flag = keyof Tuning['flags']

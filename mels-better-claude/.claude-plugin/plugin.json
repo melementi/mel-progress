@@ -37,8 +37,5 @@
       "default": true
     }
   },
-  "types": "./types/index.d.ts",
-  "dependencies": [
-    "cc-intelligent-ui"
-  ]
+  "types": "./types/index.d.ts"
 }

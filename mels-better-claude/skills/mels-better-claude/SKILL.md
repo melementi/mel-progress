@@ -1,6 +1,6 @@
 ---
 name: mels-better-claude
-description: Reference for the mels-better-claude bars: where they get their steps and the /progress commands. Also the terminal and desktop display profiles (hidden tool calls, short answers), the settings window, next steps, the side chat and Intelligent UI's pictures. Load only when the user asks about the bars, the settings window, or why something is hidden or short on one screen.
+description: Reference for the mels-better-claude bars: where they get their steps and the /progress commands. Also the terminal and desktop display profiles (hidden tool calls, short answers), the settings window, next steps, the side chat and the optional pictures add-on. Load only when the user asks about the bars, the settings window, or why something is hidden or short on one screen.
 ---
 
 # mels-better-claude
@@ -29,4 +29,4 @@ Display profiles (2.3): the terminal and the app surfaces (desktop, VS Code, mob
 
 You should know (2.9, desktop only): on a long turn (8 tool calls and a minute) one request over the conversation, outside it, looks for a thing the person may miss; a note then shows above the message box with Learn more (a side pane), Knew this and Dismiss. At most two looks a turn, on the session's model, read from the prompt cache. Switch: You should know in `/progress-settings` on the desktop, on by default. In the terminal Claude Code's built-in mod of that name does this.
 
-Since 4.0 (formerly mel-progress): `/side [question]` opens a side chat about the conversation that never joins it. The Models tab of `/progress-settings` picks a model and an effort for the looks, Next steps, You should know, the side chat and agents started from the card. Intelligent UI (cc-intelligent-ui by razorback16) is installed beside the mod and draws answers as pictures in kitty, Ghostty and iTerm2, not in Windows Terminal; its settings are in the Terminal tab and in its own `/iui`.
+Since 4.0 (formerly mel-progress): `/side [question]` opens a side chat about the conversation that never joins it. The Models tab of `/progress-settings` picks a model and an effort for the looks, Next steps, You should know, the side chat and agents started from the card. Pictures are an optional add-on, not installed by default: `mels-intelligent-ui`, our fork of Intelligent UI by razorback16. The Pictures switch in the Terminal tab installs it (then `/reload-plugins`; by hand `claude plugin install mels-intelligent-ui@mel-mods`). It draws answers as pictures in kitty, Ghostty and iTerm2 (needs Typst), not in Windows terminals or the desktop app. Once on, its settings are in the same tab and in its own `/iui`; turn off the original cc-intelligent-ui first.

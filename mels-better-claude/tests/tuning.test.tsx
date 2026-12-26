@@ -4,7 +4,7 @@ import type { Engine } from 'claude-code/testing'
 
 import { talkOf } from '../hooks/ask'
 import { BACKDROP_NAMES, DEFAULT_BACKDROP, motionOf } from '../hooks/backdrops'
-import { asPictures } from '../hooks/pictures'
+import { asPictures, whyNot } from '../hooks/pictures'
 import { heldIn, storePlace } from '../hooks/move-in'
 import { handsOver } from '../hooks/next-card'
 import { forkPrompt, parseSuggestions } from '../hooks/next-steps'
@@ -27,6 +27,7 @@ let fills: Record<string, unknown>[] = []
 let opened: string[] = []
 let toasts: string[] = []
 let commands = ['review']
+let iuiFrom = 'mels-intelligent-ui'
 let runs: string[] = []
 let draft = ''
 let answer = '*Run the tests\nRead sync.ts again\nWrite the changelog'
@@ -43,6 +44,7 @@ function engine(on: On, held: Record<string, unknown> = {}) {
   opened = []
   toasts = []
   commands = ['review']
+  iuiFrom = 'mels-intelligent-ui'
   runs = []
   draft = ''
   answer = '*Run the tests\nRead sync.ts again\nWrite the changelog'
@@ -53,7 +55,7 @@ function engine(on: On, held: Record<string, unknown> = {}) {
   on('store.delete', (_, e) => (kept.delete(e.key), { value: undefined }) as never)
   on('store.set', (_, e) => (kept.set(e.key, e.value), { value: undefined }) as never)
   on('command.register', () => ({ value: { command: 'x' } }))
-  on('command.list', () => ({ value: commands.map(name => ({ name, description: '', source: 'builtin' })) as never }))
+  on('command.list', () => ({ value: commands.map(name => ({ name, description: '', source: 'builtin', ...(name === 'iui' ? { plugin: iuiFrom } : {}) })) as never }))
   on('command.run', { command: 'iui' }, (_, e) => (runs.push(e.args), { text: '' }) as never)
   on('tool.list', () => ({ value: [] as never }))
   on('config.list', () => ({ value: [] }))
@@ -323,22 +325,62 @@ test('a press on Side chat opens the pane with the answer, and nothing joins the
   await side.unmount()
 })
 
-test('the Terminal tab has the settings of Intelligent UI and sets them through its own command', async ($, on) => {
+const words = async (ui: { findAll: (q: { type: string }) => Promise<unknown> }) => ((await ui.findAll({ type: 'Text' })) as { text?: unknown }[]).map(t => String(t.text)).join('|')
+
+test('the picture add-on is off until its switch is pressed; a press installs the pinned one, and says what to do next', async ($, on) => {
   engine(on)
+  const ran: string[][] = []
+  const codes = [1, 0]
+  on('process.run', (_, e) => {
+    const argv = (e as { argv: string[] }).argv
+    if (!argv.includes('plugin')) return { value: { exitCode: 1, stdout: '', stderr: '' } } as never
+    ran.push(argv)
+    const exitCode = codes.shift() ?? 0
+    return { value: { exitCode, stdout: exitCode ? '{"ok":false,"message":"no network"}\n' : '{"ok":true}\n', stderr: '' } } as never
+  })
   await start($)
   const ui = await pane($, 'settings', 'terminal')
   await ui.press({ key: 'tab-terminal' })
-  expect((await ui.findAll({ type: 'Text' })).map(t => String(t.text)).join('|')).toContain('Not installed')
+  expect(await words(ui)).toContain('Off. Turn on to download')
+  expect(ran).toEqual([])
+  await ui.press({ key: 'iui-add' })
+  await wait(20)
+  expect(ran.map(a => a.slice(1))).toEqual([['plugin', 'install', 'mels-intelligent-ui@mel-mods', '--json']])
+  expect(await words(ui)).toContain('Not added: no network. By hand: claude plugin install mels-intelligent-ui@mel-mods')
+  await ui.press({ key: 'iui-add' })
+  await wait(20)
+  expect(await words(ui)).toContain('Added. Type /reload-plugins')
+  await ui.press({ key: 'iui-add' })
+  await wait(20)
+  expect(ran.length).toBe(2)
+  await ui.unmount()
+})
+
+test('the Terminal tab has the settings of the picture add-on and sets them through its own command', async ($, on) => {
+  engine(on)
   commands = ['iui']
-  await ui.press({ key: 'tab-progress' })
+  await start($)
+  const ui = await pane($, 'settings', 'terminal')
   await ui.press({ key: 'tab-terminal' })
+  expect(await ui.find({ key: 'iui-add' })).toBeFalsy()
   await ui.press({ key: 'iui-size-125' })
   expect((await ui.find({ key: 'iui-size-125' }))?.props?.variant).toBe('primary')
   await ui.press({ key: 'iui-on' })
   await wait(20)
   expect(runs).toEqual(['size 125', 'off'])
+  // the original holds the command: its settings are not ours to show
+  iuiFrom = 'cc-intelligent-ui'
+  await ui.press({ key: 'tab-progress' })
+  await ui.press({ key: 'tab-terminal' })
+  expect(await words(ui)).toContain('cc-intelligent-ui is on and has the same /iui command')
   await ui.unmount()
   expect(asPictures({ enabled: false, width: 120 })).toMatchObject({ isOn: false, width: '120', theme: 'claude-code' })
+})
+
+test('why the add-on was not added is one short clean line', () => {
+  expect(whyNot({ stdout: 'x\n{"ok":false,"error":"a\\u001b[31m\\nb"}\n', stderr: '' })).toBe('a [31m b')
+  expect(whyNot({ stdout: '', stderr: `boom ${'x'.repeat(400)}` }).length).toBe(160)
+  expect(whyNot({ stdout: '', stderr: '' })).toBe('no reason given')
 })
 
 test('a new install has no backdrop; one stands still until motion is on, then moves or answers the pointer', async ($, on) => {

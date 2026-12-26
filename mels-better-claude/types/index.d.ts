@@ -109,7 +109,7 @@ export type Tuning = {
   // the most suggestions on the card, and the most agent rows under one bar
   nextCount: number
   rowCount: number
-  flags: Record<'stepLooks' | 'agentLooks' | 'learn' | 'askAmber' | 'chimeAsk' | 'chimeDone' | 'modelColors' | 'stepLine' | 'agentsBar' | 'sideChat' | 'nextGhost' | 'nextActions' | 'voice' | 'motion', boolean>
+  flags: Record<'stepLooks' | 'agentLooks' | 'learn' | 'askAmber' | 'chimeAsk' | 'chimeDone' | 'modelColors' | 'stepLine' | 'agentsBar' | 'sideChat' | 'nextGhost' | 'nextActions' | 'voice' | 'motion' | 'cache', boolean>
 }
 // the side chat (hooks/side-chat.tsx): its questions and answers, never part of the conversation
 export type SideTurn = { q: string; a: string; state: 'writing' | 'done' | 'failed' }
@@ -150,6 +150,7 @@ export type ViewPrefs = { terminal: ViewProfile; app: ViewProfile; backdrop: Bac
 // family (k), the seconds the words of a job's steps said (u), when it began (i)
 export type Past = { t: string; s: number; k?: string; u?: number; i?: number }
 // passwordless sudo as last looked at (hooks/sudo.ts); `left` is the time to its end as the footer words it
+export type CacheFigure = { text: string; color?: 'success' | 'warning' | 'error' }
 export type SudoState = { kind: 'off' } | { kind: 'standing' } | { kind: 'on'; left: string }
 
 // `backdrop` is the picture list, opened from the Desktop tab
@@ -189,6 +190,8 @@ declare module 'claude-code' {
       view: ViewPrefs | null
       // null on a computer not set up for it, and before the first look
       sudo: SudoState | null
+      // the desktop footer's prompt cache figure as last worded (hooks/cache-figure.ts); null before the first response
+      cache: CacheFigure | null
       // assistant messages folded once their turn had its answer, by row id; kept with the conversation
       folded: string[]
       // whether the terminal shows its ctrl+o transcript

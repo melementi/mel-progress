@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { AgentStatus, EngineInterface, Register, TurnStepChunk, TurnUsage } from 'claude-code'
+import type { AgentStatus, EngineInterface, Register, SessionPromptCache, TurnStepChunk, TurnUsage } from 'claude-code'
 
 import { agentCommand, agentNumbers, agentsText, openAgentPane, renderAgentPane, AGENT_PANE } from './agent-pane'
 import { isTeammate, nameOf, reconcileAgents, recordLoop, recordMessage, recordSpawn, recordList, recordStepUsage, recordToolEnd, recordToolStart, recordTurnEnd, runFields, seedDetails, takeSettled } from './agents'
@@ -15,13 +15,14 @@ import { DUTIES, EFFORTS, MODELS, PACES, COUNTS, ROW_COUNTS, effortOf, paceFacto
 import type { Duty, Flag } from './tuning'
 import { loadTuning, readTuning, setTuning, tuned } from './tuned'
 import { moveIn } from './move-in'
-import { readPictures, setPictures } from './pictures'
+import { addOnId, addPictures, addingNow, readPictures, setPictures } from './pictures'
 import type { Pictures } from './pictures'
 import { MODEL_COLOR, MODEL_WORD, familyOf, modelName, sharedFamily } from './models'
 import type { ModelFamily } from './models'
 import { ctxAgentRows, ctxChip, ctxFigure } from './context'
 import type { CtxAgentRow, CtxReading } from './context'
 import { readSudo, sudoFigure, tickSudo } from './sudo'
+import { cacheFigure } from './cache-figure'
 import { SEP, elapsed, lookOf, rowTail, rowText, teamText } from './rows'
 import type { Look } from './rows'
 import type { Suggestion } from './next-steps'
@@ -34,7 +35,7 @@ import type { Progress, Share } from './progress'
 import { FAILS_MAX, LOOKS_MAX, LOOKS_OPEN, LOOK_GAP_MS, QUIET, REST_MS, SCHEMAS, SETTLE_MS, beatMs, clearNotes, currentKey, forgetNotes, heardAt, itemsOf, jobTitle, lookAt, masked, noteBrief, noteCall, noteWords, nowText, readReply, withSaid, withoutSaid } from './scout'
 import type { Item as ScoutItem, Look as ScoutLook } from './scout'
 import { leading, backdropOf, forgetStored, foldNotes, loadView, noteStep, profileOf, registerView, setBackdrop, setProfile, showBackdrop, startNotes } from './view-hooks'
-import type { AgentRun, BackdropName, Past, Plan, PlanStage, PlanState, PlanStep, Prefs, SettingsTab, Speed, StepStatus, ViewProfile } from '../types'
+import type { AgentRun, BackdropName, CacheFigure, Past, Plan, PlanStage, PlanState, PlanStep, Prefs, SettingsTab, Speed, StepStatus, ViewProfile } from '../types'
 
 const plans = atom({ plugin: 'mels-better-claude', key: 'plans' } as const, [])
 const MAX_BARS = 3
@@ -49,6 +50,7 @@ const speed = atom({ plugin: 'mels-better-claude', key: 'speed' } as const, { ra
 const prefs = atom({ plugin: 'mels-better-claude', key: 'prefs' } as const, null as Prefs | null)
 // the session's context as the engine last read it (hooks/context.ts draws it); null before a first read
 const context = atom({ plugin: 'mels-better-claude', key: 'context' } as const, null as CtxReading | null)
+const cache = atom({ plugin: 'mels-better-claude', key: 'cache' } as const, null as CacheFigure | null)
 // the live agents' context rows as last read (the Context pane draws them); written only when one moved
 const ctxAgents = atom({ plugin: 'mels-better-claude', key: 'ctxAgents' } as const, [] as CtxAgentRow[])
 // the next-steps card on show (the suggestions of the turn that just ended); null when none is up
@@ -3007,6 +3009,16 @@ async function readLimit($: EngineInterface, window: number | undefined) {
   if (typeof max === 'number' && max > 0) ctxLimit = max
 }
 
+// the prompt cache as the engine last told it, and whether a desktop draws its figure
+let cacheRead: SessionPromptCache | undefined
+let isCacheDrawn = false
+// written only when its words change: once a minute, and every ten seconds in the last one
+async function syncCache($: EngineInterface, now: number) {
+  const next = cacheFigure(cacheRead, now)
+  const held = await read($, cache)
+  if (held?.text !== next?.text || held?.color !== next?.color) await update($, cache, () => next)
+}
+
 // set while the Context pane is drawn, cleared when it closes
 let isCtxPaneOpen = false
 
@@ -3015,6 +3027,7 @@ async function refreshContext($: EngineInterface) {
   const u = await Promise.resolve()
     .then(() => $.session.usage())
     .catch(() => null)
+  if (u) cacheRead = u.promptCache
   if (u?.context) {
     await readLimit($, u.context.window)
     await writeContext($, u.context)
@@ -3139,18 +3152,27 @@ function displaySections($: EngineInterface, key: 'terminal' | 'app', p: ViewPro
   ]
 }
 
-// Intelligent UI's own settings, in the Terminal tab (pictures.ts)
+// the picture add-on, in the Terminal tab (pictures.ts): a switch that adds it, then its own settings
 async function pictureSections($: EngineInterface): Promise<{ head: string; rows: SettingRow[] }[]> {
-  const head = 'Answers as pictures (Intelligent UI by razorback16)'
+  const head = 'Answers as pictures (optional add-on)'
   const p = await readPictures($)
-  if (!p) return [{ head, rows: [{ key: 'iui-none', title: 'Not installed', about: 'It comes with this mod. If it is missing: /plugin install cc-intelligent-ui@mel-mods, then /reload-plugins' }] }]
+  if (!p) {
+    const now = addingNow()
+    const about =
+      now.step === 'busy' ? 'Being added…'
+      : now.step === 'added' ? 'Added. Type /reload-plugins to start it; its settings then show here'
+      : now.step === 'failed' ? `Not added: ${now.why}. By hand: claude plugin install ${addOnId($)}`
+      : `Off. Turn on to download mels-intelligent-ui from GitHub, at the version checked with this one. ${isWindows($) ? 'Windows terminals cannot show its pictures' : 'Needs Typst and kitty, Ghostty or iTerm2'}`
+    return [{ head, rows: [{ key: 'iui-add', title: 'Pictures', about, isOn: now.step === 'busy' || now.step === 'added', isLive: now.step !== 'busy' && now.step !== 'added', press: () => addPictures($, () => holdChoices($)) }] }]
+  }
+  if ('other' in p) return [{ head, rows: [{ key: 'iui-other', title: 'Another plugin draws them', about: `${p.other} is on and has the same /iui command. Turn it off in /plugin to use the add-on of this mod` }] }]
   const set = (args: string, change: Partial<Pictures>) => setPictures($, args, change, () => holdChoices($))
   const pick = (key: 'theme' | 'size' | 'width' | 'height' | 'editor', title: string, about: string, list: readonly string[], label: (v: string) => string = capital) => {
     const held = String(p[key])
     // one set by hand that the window has no cell for gets its own
     return pickRow(`iui-${key}`, title, about, list.includes(held) ? list : [...list, held], held, label, v => set(`${key} ${v}`, { [key]: key === 'size' ? Number(v) : v }), { isLive: p.isOn, isWide: true })
   }
-  const flag = (key: 'grid' | 'select' | 'updates', title: string, about: string): SettingRow => ({ key: `iui-${key}`, title, about, isOn: p[key], isLive: p.isOn, press: () => set(`${key} ${p[key] ? 'off' : 'on'}`, { [key]: !p[key] }) })
+  const flag = (key: 'grid' | 'select', title: string, about: string): SettingRow => ({ key: `iui-${key}`, title, about, isOn: p[key], isLive: p.isOn, press: () => set(`${key} ${p[key] ? 'off' : 'on'}`, { [key]: !p[key] }) })
   return [
     {
       head,
@@ -3163,7 +3185,6 @@ async function pictureSections($: EngineInterface): Promise<{ head: string; rows
         pick('editor', 'Editor', 'What a click on a file path opens', ['auto', 'default', 'code', 'cursor', 'zed']),
         flag('grid', 'Row grid', 'Each line of text on whole terminal rows'),
         flag('select', 'Picture select', 'Drag over a picture to copy its text'),
-        flag('updates', 'Update check', 'It looks for its own new version once a day'),
         { key: 'iui-details', title: 'Details', about: 'Why pictures show here or not, as an answer in the chat', cells: [{ key: 'iui-details-show', label: 'Show', isPicked: false, pick: () => set('details', {}) }], extra: 1.15 },
       ],
     },
@@ -3666,10 +3687,11 @@ export const register: Register = (on, options) => {
     $.clock.every(1000, async () => {
       // only a desktop draws it
       const at = await $.clock.now()
-      if (isCtxDrawn && (isTurnLive || isCtxPaneOpen || isLimitDue || at - ctxReadAt >= CONTEXT_REST_MS)) {
+      if ((isCtxDrawn || isCacheDrawn) && (isTurnLive || isCtxPaneOpen || isLimitDue || at - ctxReadAt >= CONTEXT_REST_MS)) {
         ctxReadAt = at
         await refreshContext($).catch(() => {})
       }
+      if (isCacheDrawn) await syncCache($, at).catch(() => {})
       await tickSudo($, at).catch(() => {})
       // the session changed under the mod (a /clear, a /resume): its bars are loaded here, as no session.start comes
       const id = await $.session.id()
@@ -3860,6 +3882,8 @@ export const register: Register = (on, options) => {
   // the engine measured the session after a turn: its context reading is the latest (a plain read on the tick catches the long turns)
   on('session.measure', async ($, e, next) => {
     isLimitDue = true
+    cacheRead = e.promptCache
+    if (isCacheDrawn) await syncCache($, await $.clock.now()).catch(() => {})
     await writeContext($, e.context).catch(() => {})
     return next(e)
   })
@@ -3897,6 +3921,10 @@ export const register: Register = (on, options) => {
     const isCtxHere = e.surface === 'desktop' && isContextShown
     if (isCtxHere) isCtxDrawn = true
     const ctx = isCtxHere ? ctxChip(reading ?? {}) : ''
+    // the prompt cache, the desktop's alone too: the terminal has it in its status line
+    const isCacheHere = e.surface === 'desktop' && (await readTuning($)).flags.cache
+    if (isCacheHere) isCacheDrawn = true
+    const warm = isCacheHere ? await read($, cache) : null
     // the ⚙ opens the settings window where a click reaches it: the desktop, the terminal in fullscreen
     const hasGear = e.surface === 'desktop' || e.viewport?.isFullscreen === true
     return (
@@ -3907,6 +3935,11 @@ export const register: Register = (on, options) => {
           </Text>
         ) : null}
         {ctx !== '' ? <Button key="context-figure" plain dimColor={ctxFigure(reading ?? {}).level === 'normal'} label={ctx} onPress={() => openContextPane($)} /> : null}
+        {warm ? (
+          <Text key="cache" color={warm.color} dimColor={warm.color === undefined}>
+            {warm.text}
+          </Text>
+        ) : null}
         {isSpeedShown && profile.speed ? <Text dimColor={!s.isLive}>{speedLabel(s)}</Text> : null}
         {hasGear ? <Button key="settings" plain dimColor label={e.surface !== 'desktop' ? '⚙' : GEAR_TEXT} onPress={() => openSettings($, e.surface)} /> : null}
         {below}
@@ -3954,7 +3987,7 @@ export const register: Register = (on, options) => {
         rows: [
           { key: 'twinkle', title: w.fx, about: w.fxd, isOn: isTwinkling, press: () => setOption($, 'twinkle', !isTwinkling) },
           { key: 'speed', title: w.sp, about: isSpeedDrawn ? w.spd.replace('{v}', speedLabel(s).replaceAll(FIGURE_SPACE, '')) : `Off for this screen: see the ${e.surface === 'terminal' ? 'Terminal' : 'Desktop'} tab`, isOn: isSpeedShown, press: () => setChoice($, SPEED_SHOWN, !isSpeedShown) },
-          ...(e.surface === 'desktop' ? [{ key: 'context', title: w.cx, about: w.cxd, isOn: isContextShown, press: () => setChoice($, CONTEXT_SHOWN, !isContextShown) }] : []),
+          ...(e.surface === 'desktop' ? [{ key: 'context', title: w.cx, about: w.cxd, isOn: isContextShown, press: () => setChoice($, CONTEXT_SHOWN, !isContextShown) }, flagRow($, 'cache', 'Prompt cache', 'In the footer, how long the conversation stays cached; once it is cold, your next message costs more')] : []),
           { key: TIME_GUESS, title: 'Haiku titles and time estimates', about: 'Each step and each agent has a small Haiku of its own that looks at it now and then (every 45 s to 3 min), apart from your conversation; off, the bars keep their own names and usual times', isOn: isGuessing, press: () => setChoice($, TIME_GUESS, !isGuessing) },
           ...(e.surface === 'desktop' ? [{ key: SHOULD_KNOW, title: 'You should know', about: 'On long tasks, a second look at the conversation flags what you might miss; it counts toward your usage', isOn: isKnowOn, press: () => setChoice($, SHOULD_KNOW, !isKnowOn) }] : []),
           { key: PROMPT_BUTTONS, title: w.pb, about: w.pbd, isOn: isPromptButtonsOn, press: () => setChoice($, PROMPT_BUTTONS, !isPromptButtonsOn) },

@@ -11,12 +11,13 @@
       "description": "Plan bars with the time left, the step at work and a small bar for every agent above the Claude Code prompt, separate display profiles for the terminal and the desktop app, next steps, prompt buttons and You should know notes for the desktop"
     },
     {
-      "name": "cc-intelligent-ui",
+      "name": "mels-intelligent-ui",
       "source": {
         "source": "github",
-        "repo": "razorback16/cc-intelligent-ui"
+        "repo": "melementi/mels-intelligent-ui",
+        "sha": "451e9f25b8809d3d4f067788783c2496626cbf94"
       },
-      "description": "Intelligent UI by razorback16 (MIT), straight from its own repository: Claude's answers as rendered pictures in terminals that can show them. mels-better-claude installs it and has its settings"
+      "description": "Optional add-on for mels-better-claude: Claude's answers as rendered pictures in kitty, Ghostty and iTerm2, with Typst for diagrams and math. Our fork of Intelligent UI by razorback16 (MIT), pinned to one commit"
     }
   ],
   "renames": {
